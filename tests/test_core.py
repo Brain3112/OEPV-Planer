@@ -95,6 +95,26 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(groups[0][0]["actual"], m.epoch("2026-12-31T10:01:00Z"))
         self.assertEqual(groups[1][0]["actual"], m.epoch("2026-12-31T10:02:00Z"))
 
+    def test_cancelled_direction(self):
+        stations = [dict(ref=x, label=x) for x in "ABC"]
+        row = dict(
+            place=dict(stopId="A", departure="2026-12-31T10:00:00Z"),
+            mode="RAIL",
+            nextStops=[dict(stopId="B", cancelled=True)],
+            tripTo=dict(stopId="B"),
+        )
+
+        def board(**changes):
+            return m.departures([dict(row, **changes)], stations, 1)
+
+        self.assertEqual(board(), [[], []])
+        self.assertEqual(
+            board(nextStops=[], tripTo=dict(stopId="B", cancelled=True)), [[], []]
+        )
+        self.assertTrue(board(tripCancelled=True)[0][0]["cancelled"])
+        self.assertFalse(board(nextStops=[])[0][0]["hasPlan"])
+        self.assertTrue(board(tripTo=dict(stopId="C"))[1])
+
     def test_positions(self):
         begin = m.local_time("2026-12-31T06:45")
         leg = dict(
@@ -125,6 +145,14 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
         self.assertAlmostEqual(find(row)["fraction"], 0.5)
         self.assertEqual(find(dict(row, position=[12.0, 52.0]))["index"], 1)
+        info = {}
+        for rows, reason in [
+            ([], "Kein passender Zug"),
+            ([row, row], "Zug nicht eindeutig"),
+            ([dict(row, position=None)], "Keine passende Position im Zulauf"),
+        ]:
+            self.assertIsNone(m.locate(key, leg, rows, begin, info))
+            self.assertEqual(info["reason"], reason)
         self.assertIsNone(find(row, row))
         self.assertIsNone(find(dict(row, journeyId="20261230-id")))
         self.assertIsNone(find(dict(row, position=[13.0, 53.0])))
@@ -204,6 +232,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         async def fetch():
             return await svc.fetch("journeys", {}, "positions", ttl=60)
 
+        with self.assertRaises(s.Busy):
+            await fetch()
+        self.assertFalse(calls)
+        svc.positions_enabled = True
         await asyncio.gather(fetch(), fetch())
         await fetch()
         self.assertEqual(len(calls), 1)
@@ -226,6 +258,62 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(c["tight"], expected)
             self.assertEqual(c["buffer"], gap - 180)
             self.assertFalse(c["missed"])
+
+    async def test_route_positions_opt_in(self):
+        from unittest.mock import patch
+
+        svc = s.Service(None, "test@example.org", s.Log([], lambda: None))
+        calls = []
+
+        async def fetch(path, params, kind, *args, **kwargs):
+            calls.append(kind)
+            if kind == "plan":
+                return [m.journey([dict(ride(100, 200, "1"), mode="SUBURBAN")])], 100
+            if kind == "trip":
+                return {"legs": [{"tripId": "other"}]}
+            if kind == "positions":
+                return [], 101
+            return {"stopTimes": []}
+
+        svc.fetch = fetch
+        with patch.object(m, "position_key", return_value=("day", 1, "A", "B")):
+            for enabled in (False, True, False):
+                calls.clear()
+                svc.positions_enabled = enabled
+                result = await svc.route("1", "x", "y", True, 50, False, False, None)
+                self.assertEqual("positions" in calls, enabled)
+                self.assertGreater(result["serverTime"], 100)
+                leg = result["options"][0]["legs"][0]
+                self.assertEqual(
+                    leg.get("positionInfo"), "Kein passender Zug" if enabled else None
+                )
+        await svc.close()
+
+    async def test_cancel_iris_wait(self):
+        svc = s.Service(None, "test@example.org", s.Log([], lambda: None))
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def fetch(*args, **kwargs):
+            return [m.journey([dict(ride(100, 200, "1"), mode="SUBURBAN")])], 100
+
+        async def check(*args):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        svc.fetch = fetch
+        svc.supplement = check
+        task = asyncio.create_task(
+            svc.route("1", "x", "y", True, 50, False, False, {"X": "1234567"})
+        )
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(stopped.is_set())
+        await svc.close()
 
     async def test_replacement(self):
         svc = s.Service(None, "test@example.org", s.Log([], lambda: None))
@@ -353,10 +441,121 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def test_log_limit(self):
         rows = []
         log = s.Log(rows, lambda: None)
-        for i in range(1020):
+        for i in range(5020):
             log.record(i, "test", "test", "error")
-        self.assertEqual(len(rows), 1000)
+        self.assertEqual(len(rows), 5000)
         self.assertTrue(rows[0]["key"].startswith("20/"))
+
+    def test_log_window_and_recent_repeat(self):
+        from unittest.mock import patch
+
+        log = s.Log([], lambda: None)
+        at = 1800000000
+        with patch.object(s.time, "time", return_value=at) as clock:
+            log.record(1, "Transitous", "Suche", "Fehler")
+            log.record(2, "IRIS", "Bahnhof", "Fehler")
+            clock.return_value = at + 86400
+            log.record(1, "Transitous", "Suche", "Fehler")
+            clock.return_value = at + 30 * 86400
+            log.trim()
+            self.assertEqual(len(log.rows), 2)
+            clock.return_value += 1
+            log.trim()
+            self.assertEqual(len(log.rows), 1)
+            self.assertEqual(log.rows[0]["count"], 2)
+            clock.return_value += 86400
+            log.trim()
+            self.assertEqual(log.rows, [])
+            self.assertFalse(log.open)
+
+    async def test_http_incidents_and_recovery(self):
+        from unittest.mock import patch
+
+        from bench import Mock
+
+        api = Mock(1)
+        api.status = 503
+        api.headers = {"Retry-After": "60"}
+        log = s.Log([], lambda: None)
+        svc = s.Service(api, "private@example.org", log)
+        stations = [dict(ref=x) for x in ["sensitive", "A", "B"]]
+        for _ in range(2):
+            with self.assertRaises(s.Busy):
+                await svc.departures(stations)
+        self.assertEqual(api.calls, 1)
+        self.assertEqual(len(log.rows), 1)
+        row = log.rows[0]
+        self.assertEqual(row["httpStatus"], 503)
+        self.assertGreaterEqual(row["durationMs"], 0)
+        self.assertEqual(row["count"], 1)
+        self.assertIsNone(row["end"])
+        self.assertNotIn("sensitive", str(row))
+        svc.backoff.clear()
+        api.status = 200
+        api.body = b'{"stopTimes":[]}'
+        await svc.departures(stations)
+        self.assertIsNotNone(row["end"])
+        api.status = 404
+        for _ in range(2):
+            with self.assertRaises(s.RequestError):
+                await svc.search("sensitive")
+        self.assertEqual(log.rows[-1]["count"], 2)
+        self.assertEqual(log.rows[-1]["httpStatus"], 404)
+        with patch.object(api, "get", side_effect=TimeoutError("private")):
+            with self.assertRaises(s.RequestError):
+                await svc.search("sensitive")
+        self.assertNotIn("httpStatus", log.rows[-1])
+        self.assertIn("durationMs", log.rows[-1])
+        self.assertEqual(log.rows[-1]["error"], "Zeitüberschreitung")
+        self.assertNotIn("private", str(log.rows))
+        self.assertNotIn("sensitive", str(log.rows))
+        await svc.close()
+
+    async def test_latest_failed_download_duration(self):
+        from unittest.mock import patch
+
+        from bench import Mock
+
+        api = Mock(1)
+        api.status = 502
+        svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+        for duration in (125, 375):
+            with patch.object(
+                s.time, "perf_counter", side_effect=[100, 100 + duration / 1000]
+            ):
+                with self.assertRaises(s.RequestError):
+                    await svc.search("example")
+            self.assertEqual(svc.log.rows[0]["durationMs"], duration)
+        self.assertEqual(len(svc.log.rows), 1)
+        self.assertEqual(svc.log.rows[0]["count"], 2)
+        await svc.close()
+
+    async def test_diagnostics_by_source(self):
+        from bench import Mock
+
+        api = Mock(1)
+        svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+        svc.positions_enabled = True
+        api.status = 500
+        await svc.route("1", "a", "b", True, None, False, False, None)
+        self.assertEqual(svc.log.rows[-1]["httpStatus"], 500)
+        api.status = 429
+        api.headers = {}
+        await svc.extra("1", "IRIS", "Bahnhof", svc.fetch("station/x", {}, "xml"))
+        self.assertEqual(svc.log.rows[-1]["httpStatus"], 429)
+        api.status = 200
+        api.body = b"private"
+        await svc.extra(
+            "1", "bahn.jetzt", "Position", svc.fetch("journeys", {}, "positions")
+        )
+        self.assertEqual(svc.log.rows[-1]["httpStatus"], 200)
+        self.assertEqual(svc.log.rows[-1]["error"], "Ungültige Antwort")
+        self.assertNotIn("private", str(svc.log.rows))
+        self.assertEqual(
+            [x["key"].split("/")[1] for x in svc.log.rows],
+            ["Transitous", "IRIS", "bahn.jetzt"],
+        )
+        await svc.close()
 
     async def test_http_limits(self):
         from bench import Mock
@@ -372,7 +571,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(s.Busy):
                 await svc.fetch("x", {}, "xml")
         self.assertEqual(api.calls, 2)
-        self.assertGreater(svc.backoff[s.IRIS], s.time.time() + 86395)
+        self.assertGreater(svc.backoff[s.IRIS], s.time.monotonic() + 86395)
         from defusedxml.common import DTDForbidden
 
         with self.assertRaises(DTDForbidden):

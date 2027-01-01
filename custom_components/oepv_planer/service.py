@@ -14,7 +14,7 @@ from defusedxml.ElementTree import fromstring
 
 from . import model as m
 
-CLIENT = "OEPV-Planer/0.2.4"
+CLIENT = "OEPV-Planer/0.2.5"
 TRANSIT = "https://api.transitous.org/api/"
 IRIS = "https://iris.noncd.db.de/iris-tts/timetable/"
 BAHN = "https://bahn.jetzt/api/"
@@ -34,12 +34,31 @@ class Payload(bytes):
         return obj
 
 
+class RequestError(Exception):
+    """Only numeric transport metadata and a fixed label may enter diagnostics."""
+
+    def __init__(self, label, status, elapsed_ms):
+        super().__init__(label)
+        self.label = label
+        self.status = status
+        self.elapsed_ms = elapsed_ms
+
+
+class InvalidReply(RequestError, ValueError):
+    pass
+
+
 class Busy(Exception):
+    """No outgoing attempt, e.g. while observing a server's retry delay."""
+
+
+class Throttled(RequestError, Busy):
     pass
 
 
 class Cache:
     """Share in-flight downloads and keep a bounded LRU of raw replies, not mutable itineraries."""
+
     def __init__(self):
         self.items = OrderedDict()
         self.pending = {}
@@ -80,47 +99,90 @@ class Cache:
 
 class Log:
     """Group repeated failures by slot, source and step without recording URLs or payloads."""
+
+    MAX_ROWS = 5000
+    MAX_AGE = 30 * 86400
+
     def __init__(self, rows, save):
         self.rows = rows
         self.save = save
         self.dirty = False
         self.next_trim = 0
 
-    def trim(self):
-        cutoff = time.time() - 604800
-        self.rows[:] = [
+        self.open = {}
+        self.trim(persist=False)
+
+    def changed(self):
+        if not self.dirty:
+            self.save()
+            self.dirty = True
+
+    def trim(self, *, persist=True):
+        # Older stores have no HTTP fields. Keep these rows readable without guessing measurements.
+        cutoff = time.time() - self.MAX_AGE
+        previous = len(self.rows)
+        valid = [
             r
             for r in self.rows
             if isinstance(r, dict)
-            and isinstance(r.get("last"), int)
+            and type(r.get("last")) is int
             and r["last"] >= cutoff
-            and all(k in r for k in ("key", "start", "end", "error", "count"))
-        ][-1000:]
+            and isinstance(r.get("key"), str)
+            and isinstance(r.get("error"), str)
+            and type(r.get("start")) is int
+            and type(r.get("count")) is int
+            and "end" in r
+            and (r["end"] is None or type(r["end"]) is int)
+        ]
+        # A long-running failure may have started before many resolved ones.
+        if len(valid) > self.MAX_ROWS:
+            valid.sort(key=lambda row: row["last"])
+        self.rows[:] = valid[-self.MAX_ROWS :]
+        self.open = {r["key"]: r for r in self.rows if r["end"] is None}
         self.next_trim = time.time() + 60
+        if persist and len(self.rows) != previous:
+            self.changed()
 
-    def record(self, slot, source, step, error=None):
+    def failure(self, slot, source, step, exc):
+        if isinstance(exc, RequestError):
+            self.record(
+                slot,
+                source,
+                step,
+                exc.label,
+                status=exc.status,
+                elapsed_ms=exc.elapsed_ms,
+            )
+        elif not isinstance(exc, Busy):
+            self.record(slot, source, step, "Abruf fehlgeschlagen")
+        # A locally blocked retry must not overwrite the actual HTTP failure.
+
+    def record(self, slot, source, step, error=None, *, status=None, elapsed_ms=None):
         try:
             now = int(time.time())
             if now >= self.next_trim:
                 self.trim()
             key = f"{slot}/{source}/{step}"
-            hit = next(
-                (x for x in reversed(self.rows) if x["key"] == key and not x["end"]),
-                None,
-            )
-            if hit and hit["error"] != error:
+            hit = self.open.get(key)
+            if hit and (hit["error"] != error or hit.get("httpStatus") != status):
                 hit["end"] = now
+                del self.open[key]
             if error:
-                if not hit or hit["end"]:
+                if not hit or hit["end"] is not None:
                     hit = dict(key=key, start=now, end=None, error=error, count=0)
                     self.rows.append(hit)
+                    self.open[key] = hit
                 hit.update(last=now, count=hit["count"] + 1)
+                if type(status) is int:
+                    hit["httpStatus"] = status
+                if type(elapsed_ms) is int:
+                    hit["durationMs"] = elapsed_ms
+                else:
+                    hit.pop("durationMs", None)
             if error or hit:
-                if len(self.rows) > 1000:
+                if len(self.rows) > self.MAX_ROWS:
                     self.trim()
-                if not self.dirty:
-                    self.dirty = True
-                    self.save()
+                self.changed()
         except Exception:
             # Diagnostics must not block route planning.
             return
@@ -169,6 +231,7 @@ def unpack(kind, data):
 
 class Service:
     """One instance per HA entry, shared by every dashboard and browser."""
+
     def __init__(self, session, contact, log, usage=None):
         self.usage = usage
         self.session = session
@@ -182,6 +245,7 @@ class Service:
         self.recent_xml = OrderedDict()
         self.closed = False
         self.paused = False
+        self.positions_enabled = False
 
     async def close(self):
         self.closed = True
@@ -229,7 +293,11 @@ class Service:
 
     async def fetch(self, path, params, kind, force=False, ttl=40):
         """Route a request to a fixed host, apply per-provider backoff and preserve receipt time."""
-        if self.closed or self.paused:
+        if (
+            self.closed
+            or self.paused
+            or (kind == "positions" and not self.positions_enabled)
+        ):
             raise Busy
         root = {"xml": IRIS, "positions": BAHN}.get(kind, TRANSIT)
         api = (
@@ -242,49 +310,79 @@ class Service:
 
         async def load():
             async with self.limit:
-                if self.closed or self.paused:
+                if (
+                    self.closed
+                    or self.paused
+                    or (kind == "positions" and not self.positions_enabled)
+                ):
                     raise Busy
-                if self.backoff.get(root, 0) > time.time():
+                if self.backoff.get(root, 0) > time.monotonic():
                     raise Busy
-                async with asyncio.timeout(4 if root == BAHN else 12):
-                    # Count once per actual attempt, including failed HTTP responses.
-                    if self.usage:
-                        self.usage.count(api)
-                    async with self.session.get(
-                        root + path,
-                        params=params,
-                        headers={
-                            "User-Agent": self.ua
-                            if root == TRANSIT
-                            else f"{CLIENT} (private home dashboard)"
-                        },
-                        allow_redirects=False,
-                    ) as resp:
-                        if resp.status in (429, 503):
-                            delay = resp.headers.get("Retry-After", "60")
-                            try:
-                                until = (
-                                    time.time() + int(delay)
-                                    if delay.isdigit()
-                                    else parsedate_to_datetime(delay).timestamp()
-                                )
-                            except (ValueError, TypeError, OverflowError):
-                                until = time.time() + 60
-                            self.backoff[root] = max(until, time.time() + 5)
-                            raise Busy
-                        if resp.status != 200:
-                            raise OSError
-                        buf = bytearray()
-                        async for part in resp.content.iter_chunked(65536):
-                            buf.extend(part)
-                            if len(buf) > (MAX // 2 if root == BAHN else MAX):
-                                raise ValueError
-                        return Payload(buf)
+                # Exclude queueing, cache hits and parsing from network time.
+                started = time.perf_counter()
+                resp = None
+                try:
+                    async with asyncio.timeout(4 if root == BAHN else 12):
+                        # Count once per actual attempt, including failed HTTP responses.
+                        if self.usage:
+                            self.usage.count(api)
+                        async with self.session.get(
+                            root + path,
+                            params=params,
+                            headers={
+                                "User-Agent": self.ua
+                                if root == TRANSIT
+                                else f"{CLIENT} (private home dashboard)"
+                            },
+                            allow_redirects=False,
+                        ) as resp:
+                            if resp.status in (429, 503):
+                                delay = resp.headers.get("Retry-After", "60")
+                                try:
+                                    duration = (
+                                        float(int(delay))
+                                        if delay.isdigit()
+                                        else parsedate_to_datetime(delay).timestamp()
+                                        - time.time()
+                                    )
+                                except (ValueError, TypeError, OverflowError):
+                                    duration = 60
+                                self.backoff[root] = time.monotonic() + max(5, duration)
+                                raise Busy
+                            if resp.status != 200:
+                                raise OSError
+                            buf = bytearray()
+                            async for part in resp.content.iter_chunked(65536):
+                                buf.extend(part)
+                                if len(buf) > (MAX // 2 if root == BAHN else MAX):
+                                    raise ValueError
+                            reply = Payload(buf)
+                except Exception as exc:
+                    elapsed = round((time.perf_counter() - started) * 1000)
+                    status = resp.status if resp is not None else None
+                    if isinstance(exc, Busy):
+                        raise Throttled("Wartefrist", status, elapsed) from exc
+                    if isinstance(exc, ValueError):
+                        raise InvalidReply(
+                            "Ungültige Antwort", status, elapsed
+                        ) from exc
+                    label = (
+                        "Zeitüberschreitung"
+                        if isinstance(exc, TimeoutError)
+                        else "Abruf fehlgeschlagen"
+                    )
+                    raise RequestError(label, status, elapsed) from exc
+                reply.elapsed_ms = round((time.perf_counter() - started) * 1000)
+                return reply
 
         raw = await self.cache.get(
             (root, path, tuple(sorted(params.items()))), load, ttl, force
         )
-        parsed = await self.parse(kind, raw)
+        try:
+            parsed = await self.parse(kind, raw)
+        except Exception as exc:
+            # A syntactically invalid body can still have HTTP status 200.
+            raise InvalidReply("Ungültige Antwort", 200, raw.elapsed_ms) from exc
         stamp = raw.received
         stamps = _stamps.get()
         if stamps is not None and api != "station":
@@ -311,12 +409,18 @@ class Service:
             withAlerts="false",
             mode=",".join(sorted(m.RAIL)),
         )
-        data, stamp = await self.fetch("v6/stoptimes", params, "departures", ttl=30)
-        return dict(
-            stations=stations,
-            stamp=stamp,
-            groups=m.departures(data["stopTimes"], stations, int(time.time())),
-        )
+        try:
+            data, stamp = await self.fetch("v6/stoptimes", params, "departures", ttl=30)
+            result = dict(
+                stations=stations,
+                stamp=stamp,
+                groups=m.departures(data["stopTimes"], stations, int(time.time())),
+            )
+        except Exception as exc:
+            self.log.failure("Monitor", "Transitous", "Abfahrten", exc)
+            raise
+        self.log.record("Monitor", "Transitous", "Abfahrten")
+        return result
 
     async def resolve(self, stop):
         """Look up a station by name and accept only an unambiguous EVA identifier."""
@@ -332,21 +436,22 @@ class Service:
         return m.station_id(doc, name)
 
     async def search(self, text):
-        return await self.fetch(
-            "v1/geocode", dict(text=text, language="de"), "geo", ttl=600
-        )
+        try:
+            result = await self.fetch(
+                "v1/geocode", dict(text=text, language="de"), "geo", ttl=600
+            )
+        except Exception as exc:
+            self.log.failure("Suche", "Transitous", "Ortssuche", exc)
+            raise
+        self.log.record("Suche", "Transitous", "Ortssuche")
+        return result
 
     async def extra(self, slot, source, step, op):
         """Isolate optional provider errors so a missing supplement cannot erase a valid route."""
         try:
             result = await op
         except Exception as exc:
-            self.log.record(
-                slot,
-                source,
-                step,
-                "Wartefrist" if isinstance(exc, Busy) else "Abruf fehlgeschlagen",
-            )
+            self.log.failure(slot, source, step, exc)
             return None
         self.log.record(
             slot, source, step, None if result is not None else "Zuordnung offen"
@@ -370,14 +475,18 @@ class Service:
         stamps = {}
         token = _stamps.set(stamps)
         try:
-            return await self._route(
+            result = await self._route(
                 slot, a, b, local, when, arrive, force, stations, stamps
             )
+            # Keep cached receipt times intact when the browser clock differs.
+            result["serverTime"] = time.time()
+            return result
         finally:
             _stamps.reset(token)
 
     async def _route(self, slot, a, b, local, when, arrive, force, stations, stamps):
         now = int(time.time())
+        positions_enabled = self.positions_enabled
         t = when or now
         key = (
             slot,
@@ -386,6 +495,7 @@ class Service:
             local,
             when,
             arrive,
+            positions_enabled,
             None if stations is None else tuple(sorted(stations.items())),
         )
         q = dict(
@@ -404,12 +514,7 @@ class Service:
             journeys, stamp = await self.fetch("v6/plan", q, "plan", force)
             result = m.select(journeys, t, arrive, limit=None)
         except Exception as exc:
-            self.log.record(
-                slot,
-                "Transitous",
-                "Suche",
-                "Wartefrist" if isinstance(exc, Busy) else "Abruf fehlgeschlagen",
-            )
+            self.log.failure(slot, "Transitous", "Suche", exc)
             # Keep the original timestamp and mark the fallback as stale.
             previous = self.last.get(key)
             return {
@@ -548,7 +653,9 @@ class Service:
                 data = await op
                 if kind == "trip":
                     l["before"] = m.approach(l, data["legs"][0])
-                    candidate = m.position_key(l, data["legs"][0], now)
+                    candidate = positions_enabled and m.position_key(
+                        l, data["legs"][0], now
+                    )
                     if candidate:
                         candidates.append((candidate, l))
                 elif kind == "board":
@@ -559,16 +666,19 @@ class Service:
                 issues.add("Zulauf" if kind == "trip" else "Abfahrtstafel")
 
         await asyncio.gather(*(process(*job) for job in jobs))
-        if candidates:
+        if candidates and positions_enabled and self.positions_enabled:
 
             async def positions():
                 rows, received = await self.fetch("journeys", {}, "positions", ttl=60)
                 for identity, leg in candidates:
+                    info = {}
                     point = await asyncio.to_thread(
-                        m.locate, identity, leg, rows, received
+                        m.locate, identity, leg, rows, received, info
                     )
                     if point:
                         leg["position"] = point
+                    else:
+                        leg["positionInfo"] = info["reason"]
                 return True
 
             if await self.extra(slot, "bahn.jetzt", "Position", positions()) is None:

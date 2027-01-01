@@ -25,8 +25,52 @@ w.eval(
   fs.readFileSync(
     process.argv[2] || path.join(__dirname, "../www/oepv-planer-card.js"),
     "utf8",
-  ),
+  ) + (baseline ? "" : "\nwindow.checkUI={departureRow,mapView,approach};"),
 );
+if (!baseline) {
+  const { departureRow, mapView, approach } = w.checkUI;
+  const x = {
+    planned: t + 600,
+    actual: t + 600,
+    kind: "PROPAGATED",
+    line: "R",
+    dest: "Z",
+  };
+  const row = (changes = {}, compact = false, stale = false) =>
+    departureRow({ ...x, ...changes }, compact, stale);
+  assert.match(row(), /class="ontime">\+0 · geschätzt/);
+  assert.match(row(), /Gleis offen.*in 10 min/);
+  assert.match(row({ track: "3", old: "1" }), /Gl. 3.*statt 1 · in 10 min/);
+  assert.match(row({ kind: "PREDICTED" }, true), /\+0 · Prognose/);
+  assert.match(row({ kind: "OBSERVED" }), /\+0 · bestätigt/);
+  assert.match(row({ kind: "NO_RT_DATA" }), /laut Fahrplan/);
+  for (const change of [
+    { hasPlan: false },
+    { actual: t + 605 },
+    { cancelled: true },
+    { kind: "INCONSISTENT_RT" },
+    { kind: "NO_RT_DATA" },
+  ])
+    assert.doesNotMatch(row(change), /ontime|\+0/);
+  assert.doesNotMatch(row({}, false, true), /ontime|\+0/);
+  const map = (n, b) =>
+    mapView({ legs: [{ a: { lon: n, lat: n }, via: [], b }] }, true, false);
+  const target = { lon: 10, lat: 50 };
+  assert.equal(map(2, target), map(30, target));
+  assert.match(map(2, target), /marker=50,10/);
+  for (const invalid of [{}, { lon: 10, lat: 91 }, null])
+    assert.doesNotMatch(map(2, invalid), /iframe/);
+  const leg = {
+    a: { name: "B" },
+    before: [{ name: "A" }],
+    start: t + 100,
+    position: { index: 0, fraction: 0, received: t + 3, offset: 3 },
+  };
+  assert.match(approach({ legs: [leg] }, false), /Messzeit unbekannt/);
+  leg.position.received -= 90;
+  assert.match(approach({ legs: [leg] }, false), /Abruf veraltet/);
+  console.log("Abfahrtsstatus, Zielbereich und Zeitversatz OK");
+}
 const el = w.document.createElement("oepv-planer-card"),
   root = el.shadowRoot;
 const point = { label: "<svg onload=bad()>", ref: "X", tag: "Ort" };
@@ -365,6 +409,14 @@ const key = async (n, k) => {
     await board.refresh();
     assert.match(board.shadowRoot.textContent, /Live-Abrufe pausiert/);
     if (tag === "oepv-abfahrten") {
+      board.h.user.is_admin = false;
+      board.data.canManage = true;
+      board.draw();
+      assert(board.shadowRoot.querySelector('[data-act="settings"]'));
+      board.data.canManage = false;
+      board.draw();
+      assert(!board.shadowRoot.querySelector('[data-act="settings"]'));
+      board.h.user.is_admin = true;
       let saves = 0;
       board.h.callWS = async ({ op }) => {
         if (op === "load") return { monitor: [], revision: 1 };
@@ -482,6 +534,69 @@ const key = async (n, k) => {
   assert(settings.shadowRoot.textContent.includes("Bahnhöfe"));
   await trigger("close");
   assert.deepEqual(events, ["load", "save", "save", "load"]);
+  await trigger("positions");
+  assert(state.positions);
+  await trigger("positions");
+  assert(!state.positions);
+  await trigger("stations");
+  await trigger("savestations");
+  assert.equal(settings.dialog, null);
+  const incidents = Array.from({ length: 5000 }, (_, i) => ({
+    key: i < 51 ? "1/IRIS/Fahrt" : "Monitor/Transitous/Abfahrten",
+    start: t - 150000,
+    last: t - i,
+    count: 2,
+    end: i === 50 ? t : null,
+    error: "<svg>Fehler",
+    ...(i < 51 ? { httpStatus: 503, durationMs: 120 } : {}),
+  }));
+  const panel = settings.shadowRoot;
+  let loads = 0;
+  settings.h.callWS = async ({ op }) => {
+    assert.equal(op, "log");
+    loads++;
+    return incidents;
+  };
+  const filter = (field, value) => {
+    const sel = panel.querySelector('[data-log-filter="' + field + '"]');
+    sel.value = value;
+    sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  await trigger("log");
+  assert.equal(panel.querySelectorAll(".incident").length, 50);
+  assert.match(panel.textContent, /1–50 von 5000/);
+  assert.match(panel.textContent, /HTTP 503 · Letzter Abruf: 120 ms/);
+  assert(!panel.querySelector(".incident svg"));
+  filter("source", "IRIS");
+  await trigger("lognext");
+  assert.equal(panel.querySelectorAll(".incident").length, 1);
+  assert.match(panel.textContent, /51–51 von 51/);
+  let exported;
+  w.URL.createObjectURL = (blob) => {
+    exported = blob;
+    return "blob:test";
+  };
+  w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = () => {};
+  await trigger("export");
+  const file = await new Promise((resolve) => {
+    const reader = new w.FileReader();
+    reader.onload = () => resolve(JSON.parse(reader.result));
+    reader.readAsText(exported);
+  });
+  assert.equal(file.length, 51);
+  assert(file.every((x) => x.key.includes("/IRIS/")));
+  filter("status", "closed");
+  assert.equal(panel.querySelectorAll(".incident").length, 1);
+  assert.match(panel.textContent, /Behoben/);
+  filter("source", "Transitous");
+  assert.match(panel.textContent, /Keine passenden Vorfälle/);
+  filter("status", "open");
+  assert.match(panel.textContent, /1–50 von 4949/);
+  assert.doesNotMatch(panel.textContent, /HTTP |Letzter Abruf/);
+  assert.equal(loads, 1);
+  await trigger("close");
+  console.log("Diagnose mit 5.000 Vorfällen, Filter und Export OK");
   // Start with no real stations and fill the last direction first.
   settings.cfg.monitor = [];
   settings.h.callWS = async ({ op, text, prefs }) => {
@@ -515,6 +630,14 @@ const key = async (n, k) => {
   assert.equal(state.monitor.map((s) => s.ref).join(","), "Start,West,Nord");
   const people = [
     { name: "<svg>Admin", id: "a", role: "owner", fixed: true, active: true },
+    {
+      name: "Alt",
+      id: "c",
+      active: false,
+      fixed: true,
+      revocable: true,
+      role: "none",
+    },
     { name: "Test", id: "b", role: "none", active: true },
   ];
   const actions = [];
@@ -529,9 +652,10 @@ const key = async (n, k) => {
   );
   assert(!settings.shadowRoot.querySelector("svg"));
   settings.shadowRoot.querySelector("select[data-account]").value = "view";
+  settings.shadowRoot.querySelector("[data-revoke]").checked = true;
   await trigger("applyroles");
   assert.equal(actions[1].op, "set_roles");
-  assert.equal(JSON.stringify(actions[1].changes), '{"b":"view"}');
+  assert.equal(JSON.stringify(actions[1].changes), '{"b":"view","c":"none"}');
   await trigger("close");
   settings.cfg = { ...state, readOnly: true };
   settings.draw();

@@ -8,7 +8,7 @@
 
 **Wann fährt der nächste Zug, und reicht die Zeit zum Umsteigen?** Der OEPV-Planer zeigt Abfahrten in zwei Richtungen, vergleicht Verbindungen und stellt die Halte vor dem Einstieg als Schema dar. Die eigene Home-Assistant-Integration fragt die Fahrplandienste ab. Das Dashboard benötigt nur ein JavaScript-Modul.
 
-**Stand 0.2.4 · Testversion · manuelle Installation** · [Lizenz EUPL 1.2](LICENSE) · [Datenquellen und Datenschutz](docs/Datenquellen.md) · [Entwicklung und Tests](docs/Entwicklung.md)
+**Version 0.2.5 · Manuelle Installation** · [Änderungen](CHANGELOG.md) · [Lizenz EUPL 1.2](LICENSE) · [Datenquellen und Datenschutz](docs/Datenquellen.md) · [Entwicklung und Tests](docs/Entwicklung.md)
 
 ## Was zeigt das Dashboard?
 
@@ -16,7 +16,7 @@
 | --- | --- |
 | Abfahrten | Bis zu fünf Abfahrten je Richtung, mit Plandaten, Prognose, Ausfällen und Gleis, soweit verfügbar. |
 | Verbindungen | Vier gemeinsame Streckenplätze. Je Suche bis zu zwei Reisevorschläge mit Fußwegen, Umstiegen und Hinweisen. |
-| Einstellungen | Abfahrtsbahnhof und Richtungen, Freigaben, Favoriten, IRIS, Live-Pause, Diagnose und Abrufstatistik. |
+| Einstellungen | Abfahrtsbahnhof und Richtungen, Freigaben, Favoriten, getrennte Schalter für IRIS und bahn.jetzt, Live-Pause, Diagnose und Abrufstatistik. |
 | Kompaktkarte | Beide Richtungen auf einem anderen Dashboard. Ein Klick öffnet den gewählten HA-Pfad oder eine HTTPS-Adresse. |
 
 Bei einer Neuinstallation sind der Monitor und alle vier Streckenplätze leer. Unter **Einstellungen → Abfahrtsmonitor** zuerst den Abfahrtsbahnhof und dann zwei unterschiedliche Richtungsbahnhöfe auswählen. Alle drei Bahnhöfe müssen verschieden sein. Mit **Speichern** übernehmen und **Abfahrten** öffnen. Ein Zug erscheint unter dem ersten passenden Folgehalt, auch wenn er darüber hinaus weiterfährt. Bei einem Update bleiben gespeicherte Bahnhöfe erhalten.
@@ -24,16 +24,18 @@ Bei einer Neuinstallation sind der Monitor und alle vier Streckenplätze leer. U
 ## Vor dem ersten Aufruf
 
 - Verwaltung über die HA-Oberfläche, Zugriff auf das Verzeichnis mit `configuration.yaml` und ein Administratorkonto sind erforderlich. Die Einrichtung der Integration gibt es auf Deutsch und Englisch. Die Karten sind deutschsprachig. Zeitangaben beziehen sich auf Europe/Berlin.
-- Die frühere Version 0.2.2 wurde mit Home Assistant Core 2026.12.4 erprobt. 0.2.4 wurde lokal mit simulierten Diensten geprüft. Eine Mindestversion ist nicht bestimmt. Es gibt keine HACS-Installation in diesem Paket.
+- Version 0.2.5 wurde mit simulierten Diensten und nach einem Update von 0.2.2 auf einer Home-Assistant-Installation getestet. Der Praxistest umfasste Abfahrtsmonitor, gespeicherte Verbindungen, Zugpositionen und Diagnose. Ob sich eine Zugposition zuordnen lässt und Echtzeitdaten vorliegen, hängt von der jeweiligen Fahrt ab. Eine Mindestversion ist nicht bestimmt. Es gibt keine HACS-Installation in diesem Paket.
 - **Ein leerer Monitor ruft keine Fahrplandaten ab.** Bereits die Bahnhofssuche sendet den Suchbegriff an Transitous und erfordert aktive Live-Abrufe. Nach der Einrichtung können das Öffnen des Monitors, das Einblenden der Kompaktkarte und das Aufrufen gespeicherter Verbindungen externe Anfragen auslösen. Für einen Test ohne externe Abrufe keine Suche starten. Bei vorhandenen Einstellungen zuerst die Live-Abrufe über die Einstellungskarte pausieren.
 - Den öffentlichen Transitous-Dienst nur im Rahmen der [Nutzungsregeln](https://transitous.org/api/) verwenden. **Kommerzielle Nutzung dieses Dienstes ist untersagt.** Automatisierte Abrufe vorab mit Transitous abstimmen. Das gilt es insbesondere bei dauerhaft angezeigten Dashboards und automatischem Wiederöffnen zu klären. Hinweise zu IRIS und bahn.jetzt vor der Verwendung lesen.
 
 ## Installation
 
+Wer den Planer bereits nutzt, findet unter [Update und Entfernung](#update-und-entfernung) die Schritte zum Erhalt der bisherigen Einstellungen.
+
 1. Erfolgreiches HA-Backup und vorhandene Dateien prüfen. Aus dem entpackten Projekt nur den Ordner `custom_components/oepv_planer/` und die Datei `www/oepv-planer-card.js` in die gleichnamigen Pfade unter dem HA-Konfigurationsverzeichnis kopieren. Gemeinsame Ordner erhalten. Keine privaten Daten unter `www` ablegen.
 2. HA-Konfiguration prüfen. Bei erfolgreicher Prüfung Home Assistant Core neu starten. HA verwaltet die im Manifest genannte Bibliothek `defusedxml` selbst.
 3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → OEPV-Planer**. Eine erreichbare Kontakt-E-Mail eintragen. Sie wird bei jeder Transitous-Anfrage im HTTP-Header übermittelt. Änderungen sind über **Neu konfigurieren** möglich.
-4. Über **Einstellungen → Dashboards → Menü → Ressourcen** einmalig `/local/oepv-planer-card.js?v=0.2.4` als **JavaScript-Modul** registrieren. Falls nötig den erweiterten Modus im Profil aktivieren. Browser neu laden.
+4. Über **Einstellungen → Dashboards → Menü → Ressourcen** einmalig `/local/oepv-planer-card.js?v=0.2.5` als **JavaScript-Modul** registrieren. Falls nötig den erweiterten Modus im Profil aktivieren. Browser neu laden.
 5. Ein leeres Dashboard mit URL-Pfad `oepv-planer` erstellen. Im Rohkonfigurationseditor des **neuen** Dashboards den Inhalt von [examples/dashboard.yaml](examples/dashboard.yaml) einfügen. Bestehende Dashboards dabei nicht überschreiben. Die erste Ansicht ist der Abfahrtsmonitor. Die Option `zentral: true` blendet doppelte Einstellungsbuttons aus.
 
 Für die reine Einstellungsansicht genügt eine manuelle Karte:
@@ -63,8 +65,10 @@ Als HA-Administrator **Einstellungen → Benutzerverwaltung** öffnen, Rolle wä
 | Kein Zugriff | Keine Planerdaten. Voreinstellung für neue reguläre Konten. |
 | Nur Anzeige | Abfahrten und gespeicherte Verbindungen einschließlich Fahrtinformationen abrufen. |
 | Bearbeiten | Zusätzlich suchen, Alternativen planen und gemeinsame Strecken und Favoriten ändern. |
-| Administrator | Zusätzlich Monitor, Pause, IRIS, Statistik und Diagnose verwalten. |
+| Administrator | Zusätzlich Monitor, Pause, IRIS, bahn.jetzt, Statistik und Diagnose verwalten. |
 | HA-Administrator | Alle Funktionen einschließlich Rollenvergabe. Fest zugeordnet. |
+
+Inaktive Konten sind gesperrt. Ihre Freigaben lassen sich entziehen, damit sie bei Reaktivierung keinen Zugriff zurückerhalten. Beim Speichern werden Freigaben gelöschter Konten entfernt. Lesende Konten können Wunschzeiten wählen, aber keine Aktualisierung unter Umgehung des Zwischenspeichers erzwingen.
 
 **Die Strecken sind gemeinsam.** Keine privaten Ziele speichern, die andere berechtigte Personen nicht sehen sollen. Entzogene Rechte greifen für weitere Abfragen. Bereits angezeigte Inhalte können bis zum Neuladen sichtbar bleiben.
 
@@ -74,16 +78,18 @@ Als HA-Administrator **Einstellungen → Benutzerverwaltung** öffnen, Rolle wä
 | --- | --- | --- |
 | [Transitous / MOTIS](https://transitous.org/api/) | Ortssuche, Verbindungen, Zuglauf und Abfahrten | Bei Suche, Anzeige oder Aktualisierung |
 | [DB IRIS](https://iris.noncd.db.de/) | Ergänzende Störungsgründe und Ausfälle | Optional, standardmäßig aus. Nutzungsbedingungen des Direktzugangs offen |
-| [bahn.jetzt](https://bahn.jetzt/) | Positionsdaten für den Zulauf | Automatisch bei geeigneten Fahrten, keine eigene Ein/Aus-Option |
+| [bahn.jetzt](https://bahn.jetzt/) | Positionsdaten für den Zulauf | Nur nach Aktivierung unter **Einstellungen → bahn.jetzt aktivieren**, bei geeigneten Fahrten |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Zielpunkt auf der eingebetteten Karte | Beim Öffnen der Kartenansicht im Browser |
 
-Transitous erhält die Kontaktadresse und je nach Anfrage Suchtexte, Haltestellenkennungen, Koordinaten oder Reisezeiten. Bei aktiviertem IRIS kann der Planer Bahnhofsnamen, Bahnhofsnummern und Zeitfenster an die Deutsche Bahn senden. Von bahn.jetzt ruft er eine allgemeine Momentaufnahme ohne Kontaktadresse oder Strecke ab. Beim Öffnen der Karte sendet der Browser Kartenausschnitt und Zielkoordinaten direkt an OpenStreetMap.
+Transitous erhält die Kontaktadresse und je nach Anfrage Suchtexte, Haltestellenkennungen, Koordinaten oder Reisezeiten. Bei aktiviertem IRIS kann der Planer Bahnhofsnamen, Bahnhofsnummern und Zeitfenster an die Deutsche Bahn senden. Von bahn.jetzt ruft er eine allgemeine Momentaufnahme ohne Kontaktadresse oder Strecke ab. Beim Öffnen der Karte sendet der Browser einen festen Ausschnitt um das Ziel und dessen Koordinaten direkt an OpenStreetMap.
 
 [Welche Daten werden übertragen? Wie lange bleiben Ergebnisse gültig?](docs/Datenquellen.md) · [Transitous-Quellen](https://transitous.org/sources/) · © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright)
 
 ## Häufige Fragen
 
-**Warum fehlt die Zugposition?** Der Planer braucht eine eindeutige Fahrt und einen plausiblen Punkt vor dem Einstieg. Der Abruf muss weniger als 90 Sekunden zurückliegen. Eine Angabe von bahn.jetzt ist keine garantierte GPS-Messung. Die Anzahl der Abrufe belegt keine erfolgreiche Zuordnung. Die OpenStreetMap-Ansicht zeigt nur das Ziel.
+**Was bedeutet +0?** Die gemeldete Abfahrtszeit entspricht exakt dem Fahrplan. „Geschätzt“ übernimmt die Abweichung eines früheren Ereignisses. „Prognose“ bezeichnet eine Vorhersage für diesen Halt, „bestätigt“ eine beobachtete Zeit. Bei reinen Fahrplandaten oder veralteten Angaben gibt es kein grünes +0. „Gleis offen“ bedeutet, dass keine Gleisnummer vorliegt. „In 5 min“ zählt bis zur angezeigten Abfahrt. Entfällt der Richtungshalt, wird die Fahrt für diese Richtung ausgelassen. Ganze Zugausfälle bleiben als Ausfall sichtbar.
+
+**Warum fehlt die Zugposition?** Zuerst den Schalter für bahn.jetzt prüfen. Die Abrufzeit sagt nichts über den unbekannten Messzeitpunkt aus. Der Planer braucht eine eindeutige Fahrt und einen plausiblen Punkt vor dem Einstieg. Der Abruf muss weniger als 90 Sekunden zurückliegen. Eine Angabe von bahn.jetzt ist keine garantierte GPS-Messung. Die Anzahl der Abrufe belegt keine erfolgreiche Zuordnung. Die OpenStreetMap-Ansicht zeigt nur das Ziel.
 
 **Warum fehlen Abfahrten oder Gleise?** Der Monitor wertet bis zu 36 angeforderte Schienenabfahrten aus. Fehlt der gewählte Folgehalt oder das Gleis in den Daten, kann die Anzeige unvollständig sein. Umstiegswarnungen sind Näherungen. Für wichtige Reisen die Angaben des Verkehrsunternehmens prüfen.
 
@@ -91,9 +97,17 @@ Transitous erhält die Kontaktadresse und je nach Anfrage Suchtexte, Haltestelle
 
 **Karte unbekannt oder Zugriff fehlt?** Ressourcentyp, Pfad, Versionsparameter und geladene Integration prüfen. Browser neu laden und Dashboard-Sichtbarkeit sowie Planerrolle getrennt kontrollieren.
 
+## Diagnose
+
+Unter **Einstellungen → Diagnose** können Planer- und HA-Administratoren die Vorfälle nach Quelle und Status (offen oder behoben) filtern. Der Planer behält bis zu 5.000 Vorfälle für 30 Tage ab dem letzten Auftreten. Er fasst Wiederholungen zusammen. Bei fehlgeschlagenen Abrufen zeigt er die Dauer des letzten Versuchs in Millisekunden und, soweit vorhanden, den HTTP-Status. Bei einer Zeitüberschreitung kann der Status fehlen.
+
+Pro Seite erscheinen 50 Vorfälle, die jüngsten zuerst. **Treffer exportieren** speichert alle gefilterten Vorfälle als JSON, auch die auf weiteren Seiten. Für einen vollständigen Export beide Filter auf „Alle“ stellen. Den Export vor dem Teilen prüfen.
+
 ## Update und Entfernung
 
-Bei einem Update zuerst sichern. Integration und Karte zusammen ersetzen, Konfiguration prüfen, Core neu starten und die vorhandene Ressourcen-URL auf die neue Version ändern. Bei Problemen die vorherige Dateiversion mit passender Ressource wiederherstellen. Bei inkompatiblen gespeicherten Daten das passende Backup verwenden.
+Beim Update den bestehenden HA-Eintrag und die Dashboards behalten. **Die Integration nicht entfernen.** Strecken, Favoriten, Monitor, IRIS, Live-Pause, Kontakt und Rechte bleiben lokal erhalten. Bei einer Neuinstallation oder einem Update von einer Version ohne eigenen Schalter ist bahn.jetzt zunächst ausgeschaltet. Zugpositionen lassen sich unter **Einstellungen → bahn.jetzt aktivieren** einschalten. Spätere Updates behalten die Auswahl.
+
+Bei einem Update zuerst sichern. Integration und Karte zusammen ersetzen, Konfiguration prüfen, Core neu starten und die vorhandene Ressourcen-URL auf `/local/oepv-planer-card.js?v=0.2.5` ändern. Browser neu laden und die installierte Version unter **Einstellungen → Geräte & Dienste → OEPV-Planer** prüfen. Bei Problemen die vorherige Dateiversion mit passender Ressource wiederherstellen. Bei inkompatiblen gespeicherten Daten das passende Backup verwenden.
 
 Für den Rückbau zuerst die Karten und die Ressource entfernen. Die Integration über HA entfernen, solange ihr Python-Code noch vorhanden ist. **Dabei werden Einstellungen, Statistik und Diagnose gelöscht.** Danach nur die zugehörigen Dateien entfernen und Core neu starten. Keine direkten Änderungen in `.storage` vornehmen.
 

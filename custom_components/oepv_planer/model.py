@@ -205,7 +205,7 @@ def position_key(leg, full, now):
     return day, int(number[1]), first["name"], full["to"]["name"]
 
 
-def locate(key, leg, rows, received):
+def locate(key, leg, rows, received, info=None):
     """Match one journey, then project its reported point onto the stop diagram."""
     day, number, origin, destination = key
     hits = []
@@ -221,6 +221,14 @@ def locate(key, leg, rows, received):
                 hits.append(row)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
+    if info is not None:
+        info["reason"] = (
+            "Kein passender Zug"
+            if not hits
+            else "Zug nicht eindeutig"
+            if len(hits) > 1
+            else "Keine passende Position im Zulauf"
+        )
     if len(hits) != 1:
         return None
     point = hits[0].get("position")
@@ -486,8 +494,16 @@ def departures(rows, stations, at):
         )
         if (planned if cancelled else actual) < at:
             continue
-        seq = [x.get("stopId") for x in (r.get("nextStops") or [])]
-        seq.append((r.get("tripTo") or {}).get("stopId"))
+        # The destination summary can repeat a stop that the detailed feed
+        # explicitly cancelled. Never restore that stop via the fallback.
+        stops = r.get("nextStops") or []
+        terminal = r.get("tripTo") or {}
+        seq = [x.get("stopId") for x in stops if cancelled or not x.get("cancelled")]
+        if cancelled or (
+            not terminal.get("cancelled")
+            and not any(x.get("stopId") == terminal.get("stopId") for x in stops)
+        ):
+            seq.append(terminal.get("stopId"))
         target = next((x for x in seq if x in ids[1:]), None)
         key = (r.get("tripId") or r.get("displayName"), planned, target)
         if not target or key in seen:
@@ -502,6 +518,7 @@ def departures(rows, stations, at):
                 cancelled=cancelled,
                 track=p.get("track") or p.get("scheduledTrack"),
                 old=p.get("scheduledTrack"),
+                hasPlan=bool(p.get("scheduledDeparture")),
                 kind=p.get("departureTimestampReason", "NO_RT_DATA"),
             )
         )

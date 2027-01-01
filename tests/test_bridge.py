@@ -151,7 +151,7 @@ class Bridge(IsolatedAsyncioTestCase):
 
     async def test_private_settings(self):
         st = await self.setup()
-        private = dict(iris=True, stations={"station": "1234567"})
+        private = dict(iris=True, positions=True, stations={"station": "1234567"})
         st["config"].update(private)
         await b.command(self.h, self.conn, dict(op="load", id=3))
         visible = self.conn.send_result.call_args.args[1]
@@ -199,6 +199,30 @@ class Bridge(IsolatedAsyncioTestCase):
                 await self.setup()
         self.prefs.async_save.assert_not_called()
         self.assertNotIn(b.DOMAIN, self.h.data)
+
+    async def test_old_incidents_and_retention(self):
+        now = int(s.time.time())
+        row = dict(
+            key="1/Transitous/Suche",
+            start=now - 800000,
+            last=now - 800000,
+            end=None,
+            error="offline",
+            count=2,
+        )
+        self.logs.async_load.return_value = [row.copy(), dict(row, last=0), None]
+        state = await self.setup()
+        self.logs.async_delay_save.assert_called_once()
+        saved = self.logs.async_delay_save.call_args.args[0]()
+        self.assertEqual(saved, [row])
+        admin = NS(is_admin=True)
+        snapshot = await b.execute(state, admin, dict(op="log"))
+        self.assertEqual(snapshot, [row])
+        state["log"].record(1, "Transitous", "Suche")
+        self.assertIsNone(snapshot[0]["end"])
+        self.assertIsNotNone(state["log"].rows[0]["end"])
+        with self.assertRaises(PermissionError):
+            await b.execute(state, self.user, dict(op="log"))
 
     async def test_restore_and_flush(self):
         cfg = b.defaults()
@@ -303,6 +327,20 @@ class Bridge(IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await b.execute(state, editor, dict(op="accounts"))
 
+        self.assertTrue(
+            (await b.execute(state, editor, dict(op="departures")))["canManage"]
+        )
+        self.assertFalse(
+            (await b.execute(state, reader, dict(op="departures")))["canManage"]
+        )
+        point = dict(label="A", ref="a", tag="Ort")
+        state["config"]["routes"][0].update(a=point, b=dict(point, ref="b"))
+        state["service"].route = AsyncMock(return_value={})
+        await b.execute(
+            state, reader, dict(op="route", slot="1", revision=0, force=True)
+        )
+        self.assertFalse(state["service"].route.await_args.args[6])
+
         async def revoke(*args):
             await change({reader.id: "none"}, 2)
             return {"private": "hidden"}
@@ -314,6 +352,17 @@ class Bridge(IsolatedAsyncioTestCase):
         self.assertEqual(b.access(state, reader), "none")
         self.assertEqual(self.entry.data["contact"], "demo@example.org")
         self.assertEqual(b.access(state, owner), "owner")
+        self.entry.data["roles"].update({inactive.id: "edit", "z" * 32: "view"})
+        listing = await b.execute(state, owner, dict(op="accounts"))
+        self.assertEqual(listing["orphanCount"], 1)
+        self.assertTrue(
+            next(u for u in listing["people"] if u["id"] == inactive.id)["revocable"]
+        )
+        self.assertIn("z" * 32, self.entry.data["roles"])
+        await change({inactive.id: "none"}, listing["revision"])
+        self.assertNotIn("z" * 32, self.entry.data["roles"])
+        inactive.is_active = True
+        self.assertEqual(b.access(state, inactive), "none")
 
     async def test_empty_monitor_and_first_save(self):
         state = await self.setup()
@@ -324,7 +373,9 @@ class Bridge(IsolatedAsyncioTestCase):
         )
         self.assertEqual(state["config"]["monitor"], [])
         result = await b.execute(state, admin, dict(op="departures"))
-        self.assertEqual(result, dict(stations=[], groups=[[], []], stamp=0))
+        self.assertEqual(
+            result, dict(stations=[], groups=[[], []], stamp=0, canManage=True)
+        )
         service.fetch.assert_not_awaited()
         prefs = b.defaults()
         prefs.pop("revision")
@@ -350,6 +401,59 @@ class Bridge(IsolatedAsyncioTestCase):
         self.assertEqual(cfg["monitor"], stations)
         self.prefs.async_save.assert_awaited_once()
         service.fetch.assert_not_awaited()
+
+    async def test_upgrade_from_022_and_reload(self):
+        # Synthetic pre-switch configuration, including a non-default route.
+        saved = b.defaults()
+        saved.pop("positions")
+        a, bpoint = [dict(label=x, ref=x, tag="Ort") for x in "AB"]
+        saved["routes"][0].update(name="Test", a=a, b=bpoint, local=False)
+        saved.update(
+            monitor=[dict(label=x, ref=x) for x in "ABC"],
+            revision=7,
+            iris=True,
+            stations={"A": "1234567"},
+            paused=True,
+            favorites=[a],
+        )
+        entry = dict(self.entry.data, roles={"c" * 32: "view"})
+        self.entry.data = entry.copy()
+        self.prefs.async_load.return_value = saved
+        state = await self.setup()
+        self.assertEqual(state["config"], dict(saved, positions=False))
+        self.assertFalse(state["service"].positions_enabled)
+        self.prefs.async_save.assert_not_awaited()
+        prefs = {k: v for k, v in saved.items() if k != "revision"}
+        admin = NS(is_admin=True)
+        for i in range(2):
+            # A browser with an older card must not reset the switch.
+            await b.execute(
+                state,
+                admin,
+                dict(
+                    op="save",
+                    revision=7 + i,
+                    prefs=dict(prefs, positions=True) if not i else prefs,
+                ),
+            )
+            self.assertTrue(state["service"].positions_enabled)
+        await b.async_unload_entry(self.h, self.entry)
+        self.prefs.async_load.return_value = self.prefs.async_save.await_args.args[0]
+        state = await self.setup()
+        self.assertEqual(state["config"], dict(saved, positions=True, revision=9))
+        self.assertEqual(self.entry.data, entry)
+        self.assertTrue(state["service"].paused)
+        self.assertTrue(state["service"].positions_enabled)
+
+    async def test_flush_independent(self):
+        state = await self.setup()
+        state["usage"].count("plan")
+        state["log"].record(1, "DB", "Test", "offline")
+        self.counts.async_save.side_effect = OSError()
+        with self.assertLogs(level="WARNING"):
+            self.assertTrue(await b.async_unload_entry(self.h, self.entry))
+        self.assertTrue(state["usage"].dirty)
+        self.logs.async_save.assert_awaited_once()
 
     async def test_restore_monitor_or_legacy_empty(self):
         saved = b.defaults()
@@ -408,6 +512,7 @@ class Bridge(IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await b.execute(st, self.user, msg)
         prefs.pop("monitor")
+        prefs.pop("positions")
         result = await asyncio.gather(
             *(b.execute(st, self.user, msg) for _ in range(2)), return_exceptions=True
         )

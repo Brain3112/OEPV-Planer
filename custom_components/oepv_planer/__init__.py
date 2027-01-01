@@ -37,6 +37,7 @@ PREFS = vol.Schema(
         vol.Required("routes"): vol.All([ROUTE], vol.Length(min=4, max=4)),
         vol.Required("favorites"): vol.All([POINT], vol.Length(max=5)),
         vol.Required("iris"): bool,
+        vol.Optional("positions", default=False): bool,
         vol.Optional("paused", default=False): bool,
         vol.Required("stations"): {
             vol.All(TEXT, vol.Match(r"^[a-zA-Z0-9_:-]+\Z")): vol.All(
@@ -53,6 +54,7 @@ def defaults():
         revision=0,
         monitor=[],
         iris=False,
+        positions=False,
         paused=False,
         stations={},
         favorites=[],
@@ -114,11 +116,14 @@ async def async_setup_entry(hass, entry):
         rows = []
 
     def snapshot():
+        log.trim(persist=False)
         log.dirty = False
         return [r.copy() for r in rows]
 
+    loaded_count = len(rows)
     log = Log(rows, lambda: logs.async_delay_save(snapshot, 15))
-    log.trim()
+    if len(rows) != loaded_count:
+        log.changed()
     try:
         saved = await counts.async_load() or {}
         usage = Usage(saved, lambda: counts.async_delay_save(usage.snapshot, 15))
@@ -142,6 +147,7 @@ async def async_setup_entry(hass, entry):
         entry=entry,
     )
     hass.data[DOMAIN]["service"].paused = config["paused"]
+    hass.data[DOMAIN]["service"].positions_enabled = config["positions"]
     return True
 
 
@@ -151,7 +157,14 @@ async def async_unload_entry(hass, entry):
     if state:
         await state["service"].close()
         if state["usage"].dirty:
-            await state["counts"].async_save(state["usage"].snapshot())
+            # Failure of one store must not prevent the other from flushing.
+            try:
+                await state["counts"].async_save(state["usage"].snapshot())
+            except Exception:
+                state["usage"].dirty = True
+                logging.getLogger(__name__).warning(
+                    "Abrufstatistik konnte nicht gespeichert werden."
+                )
         log = state["log"]
         if log.dirty:
             try:
@@ -194,23 +207,33 @@ async def accounts(state, user, msg):
             raise PermissionError
         hass = state["hass"]
         entry = state["entry"]
-        people = [
-            u for u in await hass.auth.async_get_users() if not u.system_generated
-        ]
+        all_users = list(await hass.auth.async_get_users())
+        people = [u for u in all_users if not u.system_generated]
         if hass.data.get(DOMAIN) is not state or access(state, user) != "owner":
             raise PermissionError
         revision = entry.data.get("roles_revision", 0)
+        # Keep inactive accounts blocked, but allow revoking a previous grant.
+        roles = {uid: "edit" for uid in entry.data.get("users", [])}
+        roles.update(entry.data.get("roles", {}))
+        known = {u.id for u in all_users}
+        if user.id not in known:
+            raise PermissionError
         if msg["op"] == "set_roles":
             if msg.get("revision") != revision:
                 raise RuntimeError("revision")
             changes = msg.get("changes")
-            if not isinstance(changes, dict) or not changes:
+            if not isinstance(changes, dict) or (
+                not changes and not (roles.keys() - known)
+            ):
                 raise ValueError
             editable = {u.id for u in people if u.is_active and not u.is_admin}
             # Migrate only during an authorized write. Opening the list is read-only.
-            roles = {uid: "edit" for uid in entry.data.get("users", [])}
-            roles.update(entry.data.get("roles", {}))
+            roles = {uid: role for uid, role in roles.items() if uid in known}
+            inactive = {u.id for u in people if not u.is_active and not u.is_admin}
             for uid, value in changes.items():
+                if uid in inactive and value == "none":
+                    roles.pop(uid, None)
+                    continue
                 if uid not in editable or value not in (
                     "none",
                     "view",
@@ -234,6 +257,7 @@ async def accounts(state, user, msg):
             )
         return {
             "revision": revision,
+            "orphanCount": len(roles.keys() - known),
             "people": [
                 {
                     "id": u.id,
@@ -241,6 +265,7 @@ async def accounts(state, user, msg):
                     "active": u.is_active,
                     "role": access(state, u),
                     "fixed": u.is_admin or not u.is_active,
+                    "revocable": not u.is_active and not u.is_admin and u.id in roles,
                 }
                 for u in sorted(people, key=lambda u: (u.name or "").casefold())
             ],
@@ -321,19 +346,22 @@ async def execute(state, user, msg):
         raise ValueError("fields")
     if op == "load":
         return visible_config(cfg, role)
-    if cfg["paused"] and op in {"route", "departures", "search"}:
-        if op == "departures":
-            return dict(paused=True, stations=cfg["monitor"], groups=[[], []], stamp=0)
+    if op == "departures":
+        board = (
+            dict(paused=True, stations=cfg["monitor"], groups=[[], []], stamp=0)
+            if cfg["paused"]
+            else await svc.departures(cfg["monitor"])
+        )
+        return {**board, "canManage": role in ("owner", "admin")}
+    if cfg["paused"] and op in {"route", "search"}:
         if op == "search":
             return []
         return dict(options=[], notes=[], error="Live-Abrufe pausiert.")
     if op == "usage":
         return state["usage"].report()
-    if op == "departures":
-        return await svc.departures(cfg["monitor"])
     if op == "log":
         state["log"].trim()
-        return state["log"].rows
+        return [r.copy() for r in state["log"].rows]
     if op == "search":
         return await svc.search(TEXT(msg["text"]))
     if op == "save":
@@ -353,7 +381,7 @@ async def execute(state, user, msg):
             ):
                 raise PermissionError
             if role == "edit":
-                if "iris" in prefs or "stations" in prefs or "monitor" in prefs:
+                if {"iris", "stations", "monitor", "positions"}.intersection(prefs):
                     raise PermissionError
                 prefs = {
                     **prefs,
@@ -361,12 +389,18 @@ async def execute(state, user, msg):
                     "stations": current["stations"],
                 }
             new = validate(
-                {"monitor": current["monitor"], "paused": current["paused"], **prefs}
+                {
+                    "monitor": current["monitor"],
+                    "paused": current["paused"],
+                    "positions": current["positions"],
+                    **prefs,
+                }
             )
             new["revision"] = current["revision"] + 1
             await state["store"].async_save(new)
             state["config"] = new
             svc.paused = new["paused"]
+            svc.positions_enabled = new["positions"]
             return visible_config(new, role)
     r = next((r for r in cfg["routes"] if r["id"] == msg["slot"]), None)
     if r is None:
@@ -386,7 +420,7 @@ async def execute(state, user, msg):
         r["local"],
         when,
         msg.get("arrive", False),
-        msg.get("force", False),
+        role != "view" and msg.get("force", False),
         cfg["stations"] if cfg["iris"] else None,
     )
 

@@ -54,6 +54,10 @@ python tests/bench.py
 - `card.cjs` lädt das tatsächliche Modul in jsdom und prüft unter anderem das Schema, die Navigation, den Editor und Berechtigungen.
 - `bench.py` misst den XML-Pfad mit künstlichen Antworten. Die Zeiten sind keine Messung auf einem produktiven HA-System.
 
+Für Updates denselben Integrationsnamen und dieselben Speicherkennungen beibehalten. Neue optionale Felder beim Laden ergänzen und bei Schreibzugriffen älterer Karten erhalten. Der Test test_upgrade_from_022_and_reload simuliert diesen Ablauf mit erfundenen Daten. Bei Änderungen am Speicherformat einen Test für die bisherige Version ergänzen. Keine echten HA-Daten als Testfälle übernehmen.
+
+Die Diagnosetests prüfen Aufbewahrung, Zusammenfassung, HTTP-Fehler, Wartefristen, Zeitüberschreitungen und simulierte Abrufzeiten. Der Kartentest prüft die Filter und den seitenübergreifenden JSON-Export mit 5.000 Einträgen.
+
 Ein manueller Test sollte mit einem leeren Testdashboard und deaktivierten Live-Abrufen beginnen. Rollen mit eigens dafür vorgesehenen Konten prüfen. Erst nach Klärung der Anbieterbedingungen Fahrten abrufen. Am Ende Pause, Diagnose und Abrufstatistik kontrollieren.
 
 ## Änderungen und Releases

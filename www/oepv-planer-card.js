@@ -80,7 +80,7 @@ function status(l) {
     kinds.every((k) => k === "OBSERVED")
   )
     return "pünktlich";
-  return kinds.includes("PROPAGATED") ? "fortgeschrieben" : "Prognose";
+  return kinds.includes("PROPAGATED") ? "geschätzt" : "Prognose";
 }
 function transfer(c, stale) {
   if (stale) return esc(c.at.name) + " · Umstieg neu prüfen";
@@ -109,7 +109,7 @@ function copySettings(cfg) {
 function approach(j, stale) {
   let l = j?.legs.find((x) => x.before?.length),
     p = l?.before || [],
-    at = now();
+    at = now() + (l?.position?.offset ?? 0);
   if (!p.length) return "<small>Keine bestätigte Position</small>";
   let i = p.length - 1;
   for (; i >= 0; i--) {
@@ -229,6 +229,15 @@ function approach(j, stale) {
     nodes +
     '</ol><small class="railStatus">' +
     esc(s) +
+    (mark?.tone === "reported"
+      ? ""
+      : pos
+        ? at - pos.received >= 90
+          ? " · bahn.jetzt: Abruf veraltet"
+          : " · bahn.jetzt: Position unplausibel"
+        : l.positionInfo
+          ? " · bahn.jetzt: " + esc(l.positionInfo)
+          : "") +
     "</small></div>"
   );
 }
@@ -383,7 +392,6 @@ function detail(j, n, stale, alternatives = true) {
 }
 // The local stop diagram and the externally loaded destination map are distinct.
 function mapView(j, osm, stale) {
-  let stops = j.legs.flatMap((l) => [...(l.before || []), l.a, ...l.via, l.b]);
   if (!osm) {
     const path = j.legs
       .flatMap((l) => [l.a, ...l.via, l.b])
@@ -414,19 +422,21 @@ function mapView(j, osm, stale) {
       "</ol></div></div>"
     );
   }
-  let coords = stops.filter(
-    (x) => Number.isFinite(x.lat) && Number.isFinite(x.lon),
-  );
-  if (!coords.length) return "Keine Koordinaten";
-  let x = coords.map((p) => p.lon),
-    y = coords.map((p) => p.lat);
-  let box = [
-    Math.min(...x) - 0.005,
-    Math.min(...y) - 0.005,
-    Math.max(...x) + 0.005,
-    Math.max(...y) + 0.005,
+  // Keep the map request independent of boarding, approach and intermediate stops.
+  const end = j.legs.at(-1)?.b;
+  if (
+    !Number.isFinite(end?.lat) ||
+    !Number.isFinite(end?.lon) ||
+    Math.abs(end.lat) > 85.05 ||
+    Math.abs(end.lon) > 180
+  )
+    return "Keine gültigen Zielkoordinaten verfügbar";
+  const box = [
+    end.lon - 0.005,
+    end.lat - 0.005,
+    end.lon + 0.005,
+    end.lat + 0.005,
   ];
-  let end = coords[coords.length - 1];
   return (
     '<iframe referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin" title="OpenStreetMap · Zielpunkt" loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox=' +
     box.join(",") +
@@ -435,6 +445,98 @@ function mapView(j, osm, stale) {
     "," +
     end.lon +
     '"></iframe><small>Kartenausschnitt mit Zielpunkt · © OpenStreetMap-Mitwirkende</small>'
+  );
+}
+// Filter the snapshot locally. A page limits DOM work, never the JSON export.
+const logPageSize = 50;
+function incidentSource(row) {
+  const name = row.key.split("/")[1];
+  return name === "DB" || name === "DB IRIS" ? "IRIS" : name || "Sonstige";
+}
+function incidentSelection(p) {
+  return p.rows.filter(
+    (x) =>
+      (!p.source || incidentSource(x) === p.source) &&
+      (!p.status || (x.end == null ? "open" : "closed") === p.status),
+  );
+}
+function diagnosisPanel(p) {
+  const rows = incidentSelection(p);
+  const start = p.page * logPageSize;
+  const stamp = (t) => date(t) + " " + fmt(t);
+  const option = (value, label, current) =>
+    '<option value="' +
+    esc(value) +
+    '"' +
+    (value === current ? " selected" : "") +
+    ">" +
+    esc(label) +
+    "</option>";
+  const sources = [...new Set(p.rows.map(incidentSource))].sort();
+  const filters =
+    '<div class="logFilters"><label>Quelle<select data-log-filter="source">' +
+    option("", "Alle Quellen", p.source) +
+    sources
+      .map((x) => option(x, x === "IRIS" ? "DB IRIS" : x, p.source))
+      .join("") +
+    '</select></label><label>Status<select data-log-filter="status">' +
+    option("", "Alle", p.status) +
+    option("open", "Offen", p.status) +
+    option("closed", "Behoben", p.status) +
+    "</select></label></div>";
+  const body = rows
+    .slice(start, start + logPageSize)
+    .map((x) => {
+      const metrics = [
+        Number.isInteger(x.httpStatus) ? "HTTP " + x.httpStatus : "",
+        Number.isInteger(x.durationMs)
+          ? "Letzter Abruf: " + x.durationMs + " ms"
+          : "",
+      ].filter(Boolean);
+      return (
+        '<div class="incident"><b>' +
+        esc(x.key.split("/").join(" · ")) +
+        "</b><br>" +
+        esc(x.error) +
+        " × " +
+        esc(x.count) +
+        (metrics.length ? " · " + metrics.join(" · ") : "") +
+        "<br><small>Erstmals " +
+        stamp(x.start) +
+        " · Zuletzt " +
+        stamp(x.last) +
+        "</small><br>" +
+        (x.end == null
+          ? '<b class="warn">Offen</b>'
+          : "Behoben " + stamp(x.end)) +
+        "</div>"
+      );
+    })
+    .join("");
+  const navigation =
+    '<div class="flex">' +
+    (start ? btn("logprev", "Zurück") : "") +
+    '<span role="status">' +
+    (rows.length
+      ? start +
+        1 +
+        "–" +
+        Math.min(start + logPageSize, rows.length) +
+        " von " +
+        rows.length
+      : "0 Treffer") +
+    "</span>" +
+    (start + logPageSize < rows.length ? btn("lognext", "Weiter") : "") +
+    "</div>";
+  return (
+    "<h2>Diagnose</h2><small>30 Tage seit dem letzten Auftreten · maximal 5.000 Vorfälle</small>" +
+    filters +
+    navigation +
+    btn("export", "Treffer exportieren (" + rows.length + ")") +
+    (body ||
+      (p.rows.length
+        ? "<p>Keine passenden Vorfälle</p>"
+        : "<p>Keine Vorfälle</p>"))
   );
 }
 /** Shared implementation for the connections view and the settings-only view. */
@@ -454,6 +556,17 @@ class OepvPlaner extends HTMLElement {
               : "Anfrage fehlgeschlagen. Eingaben und Verbindung prüfen.";
           this.draw();
         });
+    });
+    this.root.addEventListener("change", (e) => {
+      const field = e.target.dataset.logFilter;
+      if (this.dialog?.kind !== "log" || !["source", "status"].includes(field))
+        return;
+      this.dialog[field] = e.target.value;
+      this.dialog.page = 0;
+      this.draw();
+      this.root
+        .querySelector('[data-log-filter="' + field + '"]')
+        .focus({ preventScroll: true });
     });
     this.root.addEventListener("keydown", (e) => {
       const sheet = this.root.querySelector(".sheet");
@@ -592,7 +705,13 @@ class OepvPlaner extends HTMLElement {
         ...(s.when ? { when: s.when } : {}),
         arrive: !!s.arrive,
       });
-      if (s.token === token) s.data = result;
+      if (s.token === token) {
+        if (Number.isFinite(result?.serverTime))
+          for (const option of result.options || [])
+            for (const leg of option.legs || [])
+              if (leg.position) leg.position.offset = result.serverTime - now();
+        s.data = result;
+      }
     } catch (e) {
       if (s.token === token)
         s.data = {
@@ -601,7 +720,9 @@ class OepvPlaner extends HTMLElement {
           error:
             e?.code === "conflict"
               ? "Konfiguration geändert. Neu laden."
-              : "Verbindung fehlgeschlagen.",
+              : s.when && ["invalid_format", "invalid"].includes(e?.code)
+                ? "Eingaben prüfen. Die Wunschzeit muss auch bei der Zeitumstellung eindeutig sein."
+                : "Verbindung fehlgeschlagen.",
         };
     } finally {
       if (s.token === token) {
@@ -767,6 +888,11 @@ class OepvPlaner extends HTMLElement {
               (u.fixed
                 ? "<small>" +
                   (!u.active ? "Konto inaktiv" : "HA-Administrator · fest") +
+                  (u.revocable
+                    ? '<input type="checkbox" data-revoke="' +
+                      index +
+                      '"> Freigabe entziehen'
+                    : "") +
                   "</small>"
                 : '<select data-account="' +
                   index +
@@ -789,6 +915,11 @@ class OepvPlaner extends HTMLElement {
           })
           .join("") +
         "</div><p><b>Nur Anzeige</b> · Abfahrten und gespeicherte Verbindungen ansehen.</p><p><b>Bearbeiten</b> · Zusätzlich gemeinsame Strecken und Favoriten ändern.</p><p><b>Administrator</b> · Zusätzlich Monitor, Live-Pause, IRIS, Diagnose und Statistik verwalten. Keine zusätzlichen Home-Assistant-Rechte.</p>" +
+        (p.orphanCount
+          ? "<p>Freigaben gelöschter Konten werden beim Speichern entfernt: " +
+            p.orphanCount +
+            "</p>"
+          : "") +
         btn("applyroles", "Berechtigungen speichern", true)
       );
     }
@@ -851,6 +982,15 @@ class OepvPlaner extends HTMLElement {
             " " +
             btn("stations", "IRIS-Bahnhöfe") +
             " " +
+            btn(
+              "positions",
+              this.cfg.positions
+                ? "bahn.jetzt deaktivieren"
+                : "bahn.jetzt aktivieren",
+              this.cfg.positions,
+            ) +
+            "<small>Bei geeigneten Fahrten allgemeine Zugpositionen abrufen. Der Dienst erhält IP-Adresse und Programmkennung. Messzeit unbekannt.</small>" +
+            " " +
             btn("log", "Diagnose") +
             " " +
             (this.cfg.monitor
@@ -873,32 +1013,7 @@ class OepvPlaner extends HTMLElement {
         "</textarea>" +
         btn("savestations", "Zuordnung speichern")
       );
-    if (p.kind === "log")
-      return (
-        "<h2>Diagnose</h2>" +
-        btn("export", "Bereinigt exportieren") +
-        (p.rows
-          .slice()
-          .reverse()
-          .map(
-            (x) =>
-              "<p>" +
-              esc(x.key) +
-              " · " +
-              esc(x.error) +
-              " × " +
-              x.count +
-              " · " +
-              date(x.start) +
-              " " +
-              fmt(x.start) +
-              " – " +
-              fmt(x.last) +
-              (x.end ? " · behoben " + fmt(x.end) : " · offen") +
-              "</p>",
-          )
-          .join("") || "<p>Keine Vorfälle</p>")
-      );
+    if (p.kind === "log") return diagnosisPanel(p);
     if (p.kind === "when")
       return (
         '<h2>Einmalige Suche</h2><select id="mode"><option>Abfahrt</option><option>Ankunft</option></select> <input type="datetime-local" id="when" value="' +
@@ -1163,7 +1278,11 @@ class OepvPlaner extends HTMLElement {
         const u = p.people[Number(field.dataset.account)];
         if (!u.fixed && field.value !== u.role) changes[u.id] = field.value;
       }
-      if (!Object.keys(changes).length) {
+      for (const field of this.root.querySelectorAll(
+        "input[data-revoke]:checked",
+      ))
+        changes[p.people[Number(field.dataset.revoke)].id] = "none";
+      if (!Object.keys(changes).length && !p.orphanCount) {
         this.msg = "Keine Änderungen.";
         this.draw();
         return;
@@ -1235,25 +1354,37 @@ class OepvPlaner extends HTMLElement {
         draft.stations[m[1]] = m[2];
       }
       await this.save(draft);
-      this.dialog = { kind: "settings" };
+      this.dialog = this.config?.einstellungen ? null : { kind: "settings" };
       this.states = {};
       this.open = null;
       this.msg = "Gespeichert. Zum Abruf Aktualisieren wählen.";
     } else if (a === "log")
-      this.dialog = { kind: "log", rows: await this.call("log") };
-    else if (a === "export") {
+      this.dialog = {
+        kind: "log",
+        rows: (await this.call("log"))
+          .slice()
+          .reverse()
+          .sort((x, y) => y.last - x.last),
+        source: "",
+        status: "",
+        page: 0,
+      };
+    else if ((a === "logprev" || a === "lognext") && p?.kind === "log") {
+      p.page += a === "lognext" ? 1 : -1;
+      this.root.querySelector(".sheet").scrollTop = 0;
+    } else if (a === "export" && p?.kind === "log") {
       let link = document.createElement("a");
       link.download = "oepv-planer-diagnose.json";
       link.href = URL.createObjectURL(
-        new Blob([JSON.stringify(p.rows, null, 2)], {
+        new Blob([JSON.stringify(incidentSelection(p), null, 2)], {
           type: "application/json",
         }),
       );
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    } else if (["up", "down", "iris", "remove"].includes(a)) {
+    } else if (["up", "down", "iris", "positions", "remove"].includes(a)) {
       let copy = copySettings(this.cfg);
-      if (a === "iris") copy.iris = !copy.iris;
+      if (a === "iris" || a === "positions") copy[a] = !copy[a];
       else if (a === "remove") copy.favorites.splice(+k, 1);
       else {
         let n = copy.routes.findIndex((x) => x.id === id),
@@ -1262,7 +1393,7 @@ class OepvPlaner extends HTMLElement {
         [copy.routes[n], copy.routes[m]] = [copy.routes[m], copy.routes[n]];
       }
       await this.save(copy);
-      if (a === "iris") {
+      if (a === "iris" || a === "positions") {
         this.states = {};
         this.open = null;
         this.msg = "Änderung gespeichert. Zum Abruf Aktualisieren wählen.";
@@ -1366,6 +1497,7 @@ class OepvPlaner extends HTMLElement {
   }
 }
 const css = `
+.logFilters{display:flex;flex-wrap:wrap;gap:12px}.logFilters label{flex:1;min-width:120px}.logFilters select{width:100%;display:block;margin-top:4px}.incident{padding:10px 0;border-top:1px solid var(--divider-color,#aaa5);overflow-wrap:anywhere;line-height:1.55}.incident small{color:var(--secondary-text-color,inherit)}
 .people label{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--divider-color,#aaa5);padding:10px 0}.people b{overflow-wrap:anywhere;min-width:0}.people select{min-width:155px}
 :host{display:block;color:var(--primary-text-color,#153246);--bg:var(--ha-card-background,var(--card-background-color,#fff));--line:var(--divider-color,#d7e3e7);--muted:var(--secondary-text-color,#476175);--acc:var(--primary-color,#00776e);font:15px/1.38 var(--primary-font-family,system-ui);font-variant-numeric:tabular-nums;container-type:inline-size}
 *{box-sizing:border-box}main{max-width:1480px;padding:8px 1.5%;margin:auto}header,.flex{display:flex;align-items:center;gap:7px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:12px}
@@ -1449,25 +1581,42 @@ function usagePanel(data, period) {
   );
 }
 const boardStyle = `
+.row small.ontime{color:var(--success-color,#238341);font-weight:700}
 :host{display:block;color:var(--primary-text-color,#193248);font-variant-numeric:tabular-nums;container-type:inline-size;--ink:var(--secondary-text-color,#596875);--edge:var(--divider-color,#d7e0e6);--accent:var(--primary-color,#007dac)}
 *{box-sizing:border-box}main{max-width:1180px;margin:auto;padding:12px}ha-card{display:block;padding:18px;border-radius:var(--ha-card-border-radius,16px);background:var(--ha-card-background,var(--card-background-color,#fff));border:1px solid var(--edge);min-width:0}
 header,.row,.tools{display:flex;align-items:center;gap:10px}header,.row{justify-content:space-between}header,.tools{flex-wrap:wrap}header{margin-bottom:16px}
 h1,h2,p{margin:0}h1{font-size:24px;line-height:1.3}h2{font-size:20px;margin:2px 0 12px}small,footer{font-size:13px;color:var(--ink)}footer{margin-top:12px}a{color:inherit}button,input{font:inherit;background:transparent;border:1px solid var(--edge);color:inherit;min-height:38px;border-radius:10px;padding:7px 12px;max-width:100%}button{cursor:pointer}button:hover,button:focus-visible,input:focus-visible{outline:2px solid var(--accent)}button.on{background:var(--accent);color:var(--text-primary-color,white)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.row{padding:13px 0;border-top:1px solid var(--edge)}.row:last-child{padding-bottom:0}.row>div{min-width:0;overflow-wrap:anywhere}.row>div:last-child{text-align:right}.row small{display:block}.row time{font-weight:650;font-size:21px}.line{background:color-mix(in srgb,var(--accent) 12%,transparent);padding:4px 7px;border-radius:6px;display:inline-block;font-size:14px}.warn{color:var(--error-color,#b74421)}.dest{flex:1}p{margin:10px 0}label{display:block;margin:12px 0}.compact{padding:13px;cursor:pointer}.compact header{margin:0 0 8px}.compact a{text-decoration:none;display:block}.compact h2{font-size:14px;overflow-wrap:anywhere;margin:0 0 5px}.compact .row{padding:5px 0;gap:4px;font-size:13px}.compact .row time{font-size:16px}.compact .row b{overflow-wrap:anywhere;min-width:0}.compact .grid{gap:16px}.compact small{font-size:12px}.compact .row>div{flex-shrink:0}.compact .row small{font-size:11px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.row{padding:13px 0;border-top:1px solid var(--edge)}.row:last-child{padding-bottom:0}.row>div{min-width:0;overflow-wrap:anywhere}.row>div:last-child{text-align:right}.row small{display:block}.row time{font-weight:650;font-size:21px}.line{background:color-mix(in srgb,var(--accent) 12%,transparent);padding:4px 7px;border-radius:6px;display:inline-block;font-size:14px}.warn{color:var(--error-color,#b74421)}.dest{flex:1}p{margin:10px 0}label{display:block;margin:12px 0}.compact{padding:13px;cursor:pointer}.compact header{margin:0 0 8px}.compact a{text-decoration:none;display:block}.compact h2{font-size:14px;overflow-wrap:anywhere;margin:0 0 5px}.compact .row{padding:5px 0;gap:4px;font-size:13px}.compact .row time{font-size:16px}.compact .row b{overflow-wrap:anywhere;min-width:0}.compact .grid{gap:16px}.compact small{font-size:12px}.compact .row>div{flex-shrink:1;overflow-wrap:anywhere}.compact .row small{font-size:11px}
 @container(max-width:720px){main{padding:6px}main .grid{grid-template-columns:1fr}ha-card{padding:13px}h1{font-size:20px}}
 @container(max-width:290px){.compact .grid{grid-template-columns:1fr}}
 `;
-function departureRow(x, compact) {
-  const delta = Math.round((x.actual - x.planned) / 60),
-    label = x.cancelled
-      ? "Ausfall"
-      : delta
-        ? (delta > 0 ? "+" : "") + delta + " min"
-        : {
-            PREDICTED: "Prognose",
-            OBSERVED: "Bestätigt",
-            PROPAGATED: "Fortgeschrieben",
-          }[x.kind] || "Fahrplan";
+function departureRow(x, compact, stale = false) {
+  const delta = x.actual - x.planned;
+  const source = {
+    PREDICTED: "Prognose",
+    OBSERVED: "bestätigt",
+    PROPAGATED: "geschätzt",
+  }[x.kind];
+  // A rounded minute or missing scheduled time must not imply punctuality.
+  const ontime =
+    !!source && !x.cancelled && !stale && delta === 0 && x.hasPlan !== false;
+  const difference =
+    (delta > 0 ? "+" : "−") +
+    (Math.abs(delta) < 60 ? "<1" : Math.round(Math.abs(delta) / 60)) +
+    " min";
+  const label = x.cancelled
+    ? "Ausfall"
+    : x.kind === "INCONSISTENT_RT"
+      ? "Zeit unsicher"
+      : !source
+        ? delta
+          ? difference + " · unbestätigt"
+          : "laut Fahrplan"
+        : (ontime
+            ? "+0 · "
+            : delta && x.hasPlan !== false
+              ? difference + " · "
+              : "") + source;
   const changed = x.old && x.track !== x.old;
   const stamp =
     "<time>" +
@@ -1478,7 +1627,11 @@ function departureRow(x, compact) {
       : "");
   const note =
     '<small class="' +
-    (delta || x.cancelled ? "warn" : "") +
+    (ontime
+      ? "ontime"
+      : delta || x.cancelled || x.kind === "INCONSISTENT_RT"
+        ? "warn"
+        : "") +
     '">' +
     esc(label) +
     "</small>";
@@ -1504,13 +1657,14 @@ function departureRow(x, compact) {
     '</div><div><b class="' +
     (changed ? "warn" : "") +
     '">' +
-    (x.track ? "Gl. " + esc(x.track) : "–") +
+    (x.track ? "Gl. " + esc(x.track) : "Gleis offen") +
     "</b><small>" +
     (x.cancelled
       ? ""
-      : changed
-        ? "statt " + esc(x.old)
-        : "in " + Math.max(0, Math.ceil((x.actual - now()) / 60)) + " min") +
+      : (changed ? "statt " + esc(x.old) + " · " : "") +
+        "in " +
+        Math.max(0, Math.ceil((x.actual - now()) / 60)) +
+        " min") +
     "</small></div></div>"
   );
 }
@@ -1559,6 +1713,17 @@ class OepvBoard extends HTMLElement {
             "Aktion fehlgeschlagen. Einstellungen neu laden und erneut versuchen.";
           this.draw();
         });
+    });
+    this.root.addEventListener("change", (e) => {
+      const field = e.target.dataset.logFilter;
+      if (this.dialog?.kind !== "log" || !["source", "status"].includes(field))
+        return;
+      this.dialog[field] = e.target.value;
+      this.dialog.page = 0;
+      this.draw();
+      this.root
+        .querySelector('[data-log-filter="' + field + '"]')
+        .focus({ preventScroll: true });
     });
     this.root.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.id === "term") {
@@ -1733,7 +1898,15 @@ class OepvBoard extends HTMLElement {
                 "<small>Richtung</small><h2>" +
                 esc(d.stations[i + 1].label) +
                 "</h2>" +
-                rows.map((x) => departureRow(x, c)).join("") +
+                rows
+                  .map((x) =>
+                    departureRow(
+                      x,
+                      c,
+                      !!this.error || !d.stamp || now() - d.stamp >= 120,
+                    ),
+                  )
+                  .join("") +
                 (rows.length < 5
                   ? "<small>" +
                     (rows.length
@@ -1791,7 +1964,7 @@ class OepvBoard extends HTMLElement {
           (this.panel
             ? btn("close", "Schließen")
             : btn("refresh", "Aktualisieren") +
-              (this.h?.user?.is_admin && !this.config?.zentral
+              ((this.h?.user?.is_admin || d?.canManage) && !this.config?.zentral
                 ? btn("settings", "Einstellungen")
                 : "")) +
           "</div></header>" +
