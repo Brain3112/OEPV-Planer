@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.3.0
+
+- Integration und Karten werden gemeinsam unter `custom_components/oepv_planer/` ausgeliefert. Die Integration registriert das JavaScript-Modul mit Versionsparameter beim Laden.
+- **Einmaliger Wechsel** Den bisherigen HA-Eintrag und die Dashboards behalten. Den alten manuellen Ressourceneintrag gemäß [Anleitung](README.de.md#update-und-entfernung) entfernen. Speicherformat, Rollen und Kartenbezeichnungen bleiben erhalten.
+- Metadaten für die lokale Einbindung als benutzerdefiniertes HACS-Repository ergänzt. Kein Eintrag im Standardkatalog beantragt.
+- Beide READMEs erläutern die KI-Unterstützung bei Entwicklung und Review.
+
 ## 0.2.5
 
 **Update von einer älteren Version** · Integration und Karte gemeinsam aktualisieren. Den bestehenden HA-Eintrag, die Dashboards und die gespeicherten Einstellungen beibehalten. Die bisherige Kartenressource auf `/local/oepv-planer-card.js?v=0.2.5` ändern. Bei der ersten Aktualisierung von einer Version ohne eigenen Schalter bleibt bahn.jetzt aus, bis es ausdrücklich aktiviert wird.

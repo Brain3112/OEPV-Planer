@@ -23,7 +23,7 @@ w.structuredClone = structuredClone;
 const baseline = !!process.argv[2];
 w.eval(
   fs.readFileSync(
-    process.argv[2] || path.join(__dirname, "../www/oepv-planer-card.js"),
+    process.argv[2] || path.join(__dirname, "../custom_components/oepv_planer/www/oepv-planer-card.js"),
     "utf8",
   ) + (baseline ? "" : "\nwindow.checkUI={departureRow,mapView,approach};"),
 );

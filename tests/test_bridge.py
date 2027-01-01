@@ -32,6 +32,8 @@ def load_bridge():
         for name in (
             "homeassistant",
             "homeassistant.components",
+            "homeassistant.components.frontend",
+            "homeassistant.components.http",
             "homeassistant.helpers",
             "homeassistant.helpers.storage",
             "homeassistant.helpers.aiohttp_client",
@@ -42,6 +44,10 @@ def load_bridge():
     mods["homeassistant.components"].websocket_api = NS(
         websocket_command=bind_schema, async_response=lambda f: f
     )
+    frontend = mods["homeassistant.components.frontend"]
+    frontend.add_extra_js_url = lambda h, url: h.urls.append(url)
+    frontend.remove_extra_js_url = lambda h, url: h.urls.remove(url)
+    mods["homeassistant.components.http"].StaticPathConfig = lambda *args: args
     mods["homeassistant.helpers.storage"].Store = Mock()
     mods["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda _: (
         None
@@ -73,7 +79,7 @@ def store():
 class Bridge(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.prefs, self.logs, self.counts = store(), store(), store()
-        self.h = NS(data={})
+        self.h = NS(data={}, urls=[], http=NS(async_register_static_paths=AsyncMock()))
         self.entry = NS(data=dict(contact="demo@example.org", users=["a" * 32]))
         self.user = NS(is_admin=False, id="a" * 32)
         self.conn = NS(user=self.user, send_error=Mock(), send_result=Mock())
@@ -82,6 +88,34 @@ class Bridge(IsolatedAsyncioTestCase):
         with patch.object(b, "Store", side_effect=[self.prefs, self.logs, self.counts]):
             await b.async_setup_entry(self.h, self.entry)
         return self.h.data[b.DOMAIN]
+
+    async def test_bundled_card_on_upgrade_from_025(self):
+        # The old dashboard resource belongs to the user. No Lovelace edits here.
+        with patch.object(b.ws, "async_register_command", create=True):
+            self.assertTrue(await b.async_setup(self.h, {}))
+        self.h.http.async_register_static_paths.assert_awaited_once_with(
+            [("/oepv_planer/oepv-planer-card.js", str(b.CARD_FILE), False)]
+        )
+        self.assertTrue(b.CARD_FILE.is_file())
+        saved = dict(b.defaults(), paused=True, positions=True, revision=12)
+        saved["monitor"] = [dict(label=x, ref=x) for x in "ABC"]
+        self.prefs.async_load.return_value = saved
+        self.entry.data.update(roles={"b" * 32: "view"})
+        for _ in range(2):
+            state = await self.setup()
+            self.assertEqual(self.h.urls, [f"{b.CARD_PATH}?v={s.VERSION}"])
+            self.assertEqual(state["config"], saved)
+            self.assertEqual(state["entry"].data["roles"], {"b" * 32: "view"})
+            await b.async_unload_entry(self.h, self.entry)
+            self.assertEqual(self.h.urls, [])
+        self.prefs.async_save.assert_not_awaited()
+        self.h.http.async_register_static_paths.assert_awaited_once()
+
+    async def test_no_card_after_failed_entry_setup(self):
+        self.prefs.async_load.side_effect = OSError()
+        with self.assertRaises(RuntimeError):
+            await self.setup()
+        self.assertEqual(self.h.urls, [])
 
     async def test_oepv_identity_and_empty_start(self):
         import json

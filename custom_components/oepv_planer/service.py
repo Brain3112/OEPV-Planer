@@ -14,7 +14,8 @@ from defusedxml.ElementTree import fromstring
 
 from . import model as m
 
-CLIENT = "OEPV-Planer/0.2.5"
+VERSION = "0.3.0"
+CLIENT = f"OEPV-Planer/{VERSION}"
 TRANSIT = "https://api.transitous.org/api/"
 IRIS = "https://iris.noncd.db.de/iris-tts/timetable/"
 BAHN = "https://bahn.jetzt/api/"

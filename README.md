@@ -2,13 +2,15 @@
 
 **English** · [Deutsch](README.de.md)
 
+## Support
+
 > **Personal project · No support**
 >
 > This is a personal project published for source code transparency and licensing compliance. No support is provided. Bug reports, feature requests and external contributions are not accepted.
 
 **When does the next train leave, and will I make my connection?** OEPV-Planer is a public transport dashboard for Home Assistant. Check departures in two directions, compare journeys and see which stops a train passes before it reaches your station. A custom integration handles timetable requests. A single JavaScript module provides all dashboard cards.
 
-**Version 0.2.5 · Manual installation** · [Changes (German)](CHANGELOG.md) · [EUPL 1.2](LICENSE) · [Data sources and privacy (German)](docs/Datenquellen.md) · [Development and testing (German)](docs/Entwicklung.md)
+**Version 0.3.0** · [Changes (German)](CHANGELOG.md) · [EUPL 1.2](LICENSE) · [Data sources and privacy (German)](docs/Datenquellen.md) · [Development and testing (German)](docs/Entwicklung.md)
 
 > The integration setup is available in English and German. The dashboard cards currently use German labels. This guide includes the labels you’ll see on screen.
 
@@ -26,7 +28,7 @@ New installations start with an empty departure board and four empty route slots
 ## Before you start
 
 - You need a Home Assistant administrator account, dashboards managed through the UI and access to the directory containing `configuration.yaml`. The planner uses the `Europe/Berlin` time zone.
-- Version 0.2.5 was tested with simulated services and on a Home Assistant installation upgraded from 0.2.2. Live checks covered the departure board, saved journeys, train positions and diagnostics. Position matching and real-time data availability vary by journey. No minimum Core version has been established. This package supports manual installation only.
+- Version 0.3.0 was tested locally with simulated Home Assistant interfaces and transport data. The last live test covered 0.2.5. No minimum Core version has been established.
 - **An empty board makes no timetable requests.** Station searches send your search terms to Transitous and require live requests to be enabled. Once configured, opening the board, bringing the compact card into view or opening saved routes can trigger external requests. To test offline, avoid searching. If settings already exist, use the settings-only card to pause live requests first.
 - Follow the [Transitous API policy](https://transitous.org/api/). **Commercial use of the public Transitous service is prohibited.** Coordinate automated requests with Transitous in advance, particularly if your dashboard stays open or reopens automatically. Review the notes on IRIS and bahn.jetzt below before using live data.
 
@@ -34,10 +36,10 @@ New installations start with an empty departure board and four empty route slots
 
 Already using the planner? Follow [Updates and removal](#updates-and-removal) to keep your existing settings.
 
-1. Verify that you have a recent, successful Home Assistant backup and check for existing files. From the extracted archive, copy only `custom_components/oepv_planer/` and `www/oepv-planer-card.js` to the corresponding paths in your Home Assistant configuration directory. Preserve other files in shared directories. Keep private data out of `www`.
+1. Verify a recent Home Assistant backup. Copy the complete `custom_components/oepv_planer/` directory, including its `www/` subdirectory, to the same path under your Home Assistant configuration directory. Preserve shared directories.
 2. Check your Home Assistant configuration. If the check passes, restart Home Assistant Core. Home Assistant manages the `defusedxml` dependency declared in the manifest.
 3. Go to **Settings → Devices & services → Add integration → OEPV-Planer**. Enter a working contact email address. Every request to Transitous includes it in the HTTP User-Agent header. Use **Reconfigure** to change it later.
-4. Go to **Settings → Dashboards → Menu → Resources**. Register `/local/oepv-planer-card.js?v=0.2.5` once as a **JavaScript module**. Enable advanced mode in your profile if needed. Reload your browser.
+4. Reload your browser. The integration registers the cards automatically. Do not add a separate dashboard resource.
 5. Create an empty dashboard with the URL path `oepv-planer`. Paste [examples/dashboard.yaml](examples/dashboard.yaml) into the raw configuration editor of the **new** dashboard. Avoid overwriting an existing dashboard. The departure board opens first. The option `zentral: true` hides duplicate settings buttons.
 
 For a settings-only first run, add this manual card instead of the full dashboard in step 5. Select **Live-Abrufe pausieren** to pause live requests.
@@ -97,7 +99,7 @@ Transitous receives your contact email and, depending on the request, search tex
 
 **How do I stop live requests?** Select **Live-Abrufe pausieren** in the planner settings. The pause applies to all devices and survives a restart. Select **Live-Abrufe fortsetzen** to resume. Requests already in progress and external content loaded by your browser are outside this control.
 
-**Unknown card or access denied?** Check the resource type, path and version parameter. Verify that the integration has loaded. Reload your browser and check dashboard visibility and planner permissions separately.
+**Unknown card or access denied?** Check that the integration has loaded and no old manual resource remains. Reload your browser and check dashboard visibility and planner permissions separately.
 
 ## Diagnostics
 
@@ -109,9 +111,22 @@ The list shows 50 incidents per page, most recent first. **Treffer exportieren**
 
 Keep the existing Home Assistant entry and dashboards. **Do not remove the integration to update it.** Routes, favourites, board settings, IRIS, pause state, contact details and permissions stay local. Train positions from bahn.jetzt are off by default on new installations and when upgrading from a version without this switch. To enable them, select **Einstellungen → bahn.jetzt aktivieren**. Later updates retain your choice.
 
-Back up Home Assistant before updating. Replace the integration and card together, check the configuration, restart Core and set the existing resource URL to `/local/oepv-planer-card.js?v=0.2.5`. Reload the browser and verify the installed version under **Settings → Devices & services → OEPV-Planer**. To roll back, restore the previous files and matching resource URL. If the stored data is incompatible, restore the corresponding backup.
+**One-time migration from 0.2.5 or earlier**
 
-To uninstall, remove the cards and dashboard resource first. Remove the integration through Home Assistant while its Python files are still in place. **This deletes planner settings, usage statistics and diagnostics.** Then remove only the planner files and restart Core. Avoid editing `.storage` directly.
+1. Verify your backup and record the existing resource URL for rollback. Keep the old `www/oepv-planer-card.js` file for now.
+2. Update the entire integration directory. If using HACS, manage the project as an **Integration**. The card is included in that directory.
+3. Under **Settings → Dashboards → Menu → Resources**, remove only the old `/local/oepv-planer-card.js` entry including any version parameter. For YAML resources, remove the corresponding configuration entry. Keep the dashboard cards.
+4. Check the configuration, restart Core and reload all open HA pages. Verify the cards, settings and permissions before deleting the old standalone file.
+
+**Subsequent updates** After verifying a backup, use **Settings → Updates** for HACS-managed installations or replace the integration directory manually. Check the configuration, restart Core and reload your browser. The card URL follows the version automatically.
+
+**Rollback** Restore the previous integration directory. For versions through 0.2.5, restore the separate card file and recorded resource as well. Restart Core and reload your browser. Restore the matching backup if stored data is incompatible.
+
+To uninstall, remove the cards first. Remove the integration through Home Assistant while its Python files are still in place. **This deletes planner settings, usage statistics and diagnostics.** Then remove only the planner files and restart Core. Avoid editing `.storage` directly.
+
+## AI assistance
+
+ChatGPT Codex assisted with development and testing. Google Gemini reviewed code from version 0.2.4. That review does not cover subsequent changes.
 
 ## Licence
 

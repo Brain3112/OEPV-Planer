@@ -4,17 +4,24 @@
 import asyncio
 import logging
 import re
+from pathlib import Path
 
 import voluptuous as vol
 from homeassistant.components import websocket_api as ws
+from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .model import Usage, local_time
-from .service import Log, Service
+from .service import VERSION, Log, Service
 
 DOMAIN = "oepv_planer"
+CARD_PATH = f"/{DOMAIN}/oepv-planer-card.js"
+CARD_URL = f"{CARD_PATH}?v={VERSION}"
+CARD_FILE = Path(__file__).parent / "www" / "oepv-planer-card.js"
+
 TEXT = vol.All(str, vol.Length(min=1, max=180))
 POINT = vol.Schema(
     {vol.Required("label"): TEXT, vol.Required("ref"): TEXT, vol.Required("tag"): TEXT}
@@ -83,6 +90,10 @@ def validate(value):
 
 
 async def async_setup(hass, config):
+    # HTTP routes survive entry reloads. Expose only the public module, once per Core.
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_PATH, str(CARD_FILE), False)]
+    )
     ws.async_register_command(hass, command)
     return True
 
@@ -148,6 +159,8 @@ async def async_setup_entry(hass, entry):
     )
     hass.data[DOMAIN]["service"].paused = config["paused"]
     hass.data[DOMAIN]["service"].positions_enabled = config["positions"]
+    # The single config entry owns the frontend URL. No dashboard edits needed.
+    add_extra_js_url(hass, CARD_URL)
     return True
 
 
@@ -155,6 +168,7 @@ async def async_unload_entry(hass, entry):
     """Stop in-flight work and flush delayed writes before the entry disappears."""
     state = hass.data.pop(DOMAIN, None)
     if state:
+        remove_extra_js_url(hass, CARD_URL)
         await state["service"].close()
         if state["usage"].dirty:
             # Failure of one store must not prevent the other from flushing.

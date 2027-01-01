@@ -1,15 +1,20 @@
 {
   "domain": "oepv_planer",
   "name": "OEPV-Planer",
-  "codeowners": [],
+  "codeowners": [
+    "@Brain3112"
+  ],
   "config_flow": true,
   "dependencies": [
+    "frontend",
+    "http",
     "websocket_api"
   ],
   "documentation": "https://github.com/Brain3112/OEPV-Planer",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Brain3112/OEPV-Planer#support",
   "requirements": [
     "defusedxml==0.7.1"
   ],
-  "version": "0.2.5"
+  "version": "0.3.0"
 }

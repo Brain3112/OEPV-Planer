@@ -4,7 +4,7 @@
 
 ## Vom Klick bis zur Anzeige
 
-1. Home Assistant lädt `www/oepv-planer-card.js` als ES-Modul. Die Datei enthält alle Karten, den visuellen Editor der Kompaktkarte und die Styles. Es gibt keinen Build-Schritt für das Frontend.
+1. Home Assistant lädt `custom_components/oepv_planer/www/oepv-planer-card.js` als ES-Modul. Die Datei enthält alle Karten, den visuellen Editor der Kompaktkarte und die Styles. Es gibt keinen Build-Schritt für das Frontend.
 2. Die Karte sendet über `hass.callWS` den Typ `oepv_planer/request`. In `custom_components/oepv_planer/__init__.py` prüft das Schema Form und Typen. `execute` ermittelt die Rolle aus dem authentifizierten HA-Konto. Die UI allein ist keine Zugriffskontrolle.
 3. `service.py` lädt begrenzte Antworten über die HA-Sitzung. Maximal drei Anfragen laufen gleichzeitig. Bei HTTP 429 oder 503 wird pro Anbieter eine Wartezeit berücksichtigt. HTTP-Weiterleitungen bleiben aus, damit der Kontakt nur zum vorgesehenen Host gelangt.
 4. `model.py` normalisiert Zeiten, Fahrten und Halte. Es berechnet Umstiege und ordnet optionale Daten zu. Alle internen Zeitpunkte sind Unix-Sekunden. Lokale Wunschzeiten in der doppelten oder fehlenden Stunde beim Zeitwechsel werden abgelehnt.
@@ -44,13 +44,14 @@ python -m pip install -r requirements-dev.txt
 npm ci --ignore-scripts
 python -m unittest discover -s tests
 python -m ruff check --select E9,F,I .
-node --check www/oepv-planer-card.js
+node --check custom_components/oepv_planer/www/oepv-planer-card.js
 npm test
 python tests/bench.py
 ```
 
 - `test_core.py` prüft unter anderem Zeitwechsel, Abfahrten, Umstiege, Positionsabgleich, XML und Cache.
-- `test_bridge.py` simuliert HA-Speicher, Rollen, konkurrierende Änderungen und die Live-Pause.
+- `test_bridge.py` simuliert HA-Speicher, Rollen, konkurrierende Änderungen, die Live-Pause und den Lebenszyklus der Kartenregistrierung.
+- `test_distribution.py` prüft die Paketstruktur, Metadaten und Lizenzkopie ohne HACS-Zugriff.
 - `card.cjs` lädt das tatsächliche Modul in jsdom und prüft unter anderem das Schema, die Navigation, den Editor und Berechtigungen.
 - `bench.py` misst den XML-Pfad mit künstlichen Antworten. Die Zeiten sind keine Messung auf einem produktiven HA-System.
 
@@ -62,6 +63,12 @@ Ein manueller Test sollte mit einem leeren Testdashboard und deaktivierten Live-
 
 ## Änderungen und Releases
 
-Die Version in `manifest.json`, `CLIENT` in `service.py` und die Ressourcenbeispiele in beiden READMEs zusammen ändern. Bei einem Fork den Dokumentationslink im Manifest an das neue Repository anpassen. Den vollständigen Projektordner einschließlich `LICENSE` veröffentlichen. Das Installationspaket lässt sich zusätzlich mit `python tools/package.py` erzeugen.
+Die Version in `manifest.json`, `VERSION` in `service.py` und beiden READMEs zusammen ändern. User-Agent und Karten-URL verwenden dieselbe Konstante. Beim Start registriert `async_setup` nur die öffentliche JavaScript-Datei. Der einzelne Konfigurationseintrag fügt die URL nach erfolgreichem Laden hinzu und entfernt sie beim Entladen. Die URL gilt für das gesamte Frontend. Datenzugriffe bleiben an die serverseitige Rollenprüfung gebunden.
+
+HACS soll den vollständigen Integrationsordner vom Standardzweig beziehen. Die manuelle Installations-ZIP hat zusätzlich übergeordnete Verzeichnisse und ist kein HACS-Release-Asset. Das Feld `issue_tracker` verweist auf den Supporthinweis. Eine lokale Strukturprüfung ersetzt keinen Test in HACS. Bei der ersten Umstellung auch ein zweites Browserfenster neu laden und auf doppelte Ressourcen prüfen.
+
+ChatGPT Codex unterstützte Entwicklung und Tests. Das Review durch Google Gemini bezog sich auf 0.2.4.
+
+Bei einem Fork den Dokumentationslink und den Supportverweis im Manifest an das neue Repository anpassen. Die Lizenzkopie im Integrationsordner muss der Lizenz im Projektstamm entsprechen, damit sie auch bei Installation nur dieses Ordners enthalten ist. Den vollständigen Projektordner einschließlich `LICENSE` veröffentlichen. Das Installationspaket lässt sich zusätzlich mit `python tools/package.py` erzeugen.
 
 Keine HA-Sicherungen, echten Suchergebnisse, privaten Kontakte, Benutzer-IDs oder Diagnoseexporte einchecken. Fehler mit künstlichen Daten reproduzieren. Sicherheitsrelevante Details vertraulich mit der Projektverwaltung klären.

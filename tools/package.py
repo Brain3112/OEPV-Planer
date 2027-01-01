@@ -9,8 +9,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "custom_components/oepv_planer"
 FILES = (
-    "LICENSE",
-    "www/oepv-planer-card.js",
+    f"{COMPONENT}/LICENSE",
+    f"{COMPONENT}/www/oepv-planer-card.js",
     *(
         f"{COMPONENT}/{name}"
         for name in (
@@ -39,9 +39,12 @@ def build():
     version = json.loads(data[f"{COMPONENT}/manifest.json"])["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Invalid version")
-    if f"OEPV-Planer/{version}".encode() not in data[f"{COMPONENT}/service.py"]:
+    if f'VERSION = "{version}"'.encode() not in data[f"{COMPONENT}/service.py"]:
         raise ValueError("User-Agent and manifest versions differ")
-    if b"EUROPEAN UNION PUBLIC LICENCE v. 1.2" not in data["LICENSE"]:
+    licence = data[f"{COMPONENT}/LICENSE"]
+    if licence != (ROOT / "LICENSE").read_bytes():
+        raise ValueError("Component and repository licences differ")
+    if b"EUROPEAN UNION PUBLIC LICENCE v. 1.2" not in licence:
         raise ValueError("Missing EUPL licence")
     output = ROOT / "dist" / f"OEPV-Planer-{version}.zip"
     output.parent.mkdir(exist_ok=True)
