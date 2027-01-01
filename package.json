@@ -1,0 +1,11 @@
+{
+  "name": "oepv-planer",
+  "private": true,
+  "license": "EUPL-1.2",
+  "scripts": {
+    "test": "node tests/card.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}

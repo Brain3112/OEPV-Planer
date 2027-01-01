@@ -1,0 +1,28 @@
+{
+  "title": "OEPV-Planer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "OEPV-Planer",
+        "description": "The contact address is sent to Transitous. Manage planner access under Einstellungen → Benutzerverwaltung on the planner dashboard.",
+        "data": {
+          "contact": "Contact email"
+        }
+      },
+      "reconfigure": {
+        "title": "Change contact",
+        "description": "The contact address is sent to Transitous. Manage planner access under Einstellungen → Benutzerverwaltung on the planner dashboard.",
+        "data": {
+          "contact": "Contact email"
+        }
+      }
+    },
+    "error": {
+      "invalid": "Check the email address."
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured.",
+      "reconfigure_successful": "Contact updated."
+    }
+  }
+}

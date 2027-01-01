@@ -1,0 +1,28 @@
+{
+  "title": "OEPV-Planer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "OEPV-Planer einrichten",
+        "description": "Die Kontaktadresse wird an Transitous übermittelt. Zugriffsrechte vergibst du im OEPV-Planer unter Einstellungen → Benutzerverwaltung.",
+        "data": {
+          "contact": "Kontakt für Datenanbieter (E-Mail)"
+        }
+      },
+      "reconfigure": {
+        "title": "Kontakt ändern",
+        "description": "Die Kontaktadresse wird an Transitous übermittelt. Zugriffsrechte vergibst du im OEPV-Planer unter Einstellungen → Benutzerverwaltung.",
+        "data": {
+          "contact": "Kontakt für Datenanbieter (E-Mail)"
+        }
+      }
+    },
+    "error": {
+      "invalid": "Bitte die E-Mail-Adresse prüfen."
+    },
+    "abort": {
+      "single_instance_allowed": "Bereits eingerichtet.",
+      "reconfigure_successful": "Kontakt aktualisiert."
+    }
+  }
+}

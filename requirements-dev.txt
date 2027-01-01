@@ -1,0 +1,5 @@
+# Local tests only. Home Assistant manages runtime dependencies.
+defusedxml==0.7.1
+voluptuous>=0.15,<1
+tzdata
+ruff>=0.9,<1

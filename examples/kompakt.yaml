@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Einzelne manuelle Karte für ein bestehendes Dashboard.
+type: custom:oepv-kompakt
+ziel: /oepv-planer/abfahrten
+# Alternativ als Wert für ziel eine vollständige HTTPS-Adresse verwenden.
