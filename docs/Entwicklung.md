@@ -59,15 +59,17 @@ Für Updates denselben Integrationsnamen und dieselben Speicherkennungen beibeha
 
 Die Diagnosetests prüfen Aufbewahrung, Zusammenfassung, HTTP-Fehler, Wartefristen, Zeitüberschreitungen und simulierte Abrufzeiten. Der Kartentest prüft die Filter und den seitenübergreifenden JSON-Export mit 5.000 Einträgen.
 
+Die Regressionstests für 0.3.1 simulieren unter anderem ungültige Antworten mit HTTP 200, einen verspäteten Parser nach einer Aktualisierung, überlange Wartezeiten, abweichende Browseruhren und konkurrierende Bahnhofssuchen. Der Kartentest lädt das Modul zweimal und prüft Warnung und Registrierung.
+
 Ein manueller Test sollte mit einem leeren Testdashboard und deaktivierten Live-Abrufen beginnen. Rollen mit eigens dafür vorgesehenen Konten prüfen. Erst nach Klärung der Anbieterbedingungen Fahrten abrufen. Am Ende Pause, Diagnose und Abrufstatistik kontrollieren.
 
 ## Änderungen und Releases
 
 Die Version in `manifest.json`, `VERSION` in `service.py` und beiden READMEs zusammen ändern. User-Agent und Karten-URL verwenden dieselbe Konstante. Beim Start registriert `async_setup` nur die öffentliche JavaScript-Datei. Der einzelne Konfigurationseintrag fügt die URL nach erfolgreichem Laden hinzu und entfernt sie beim Entladen. Die URL gilt für das gesamte Frontend. Datenzugriffe bleiben an die serverseitige Rollenprüfung gebunden.
 
-HACS soll den vollständigen Integrationsordner vom Standardzweig beziehen. Die manuelle Installations-ZIP hat zusätzlich übergeordnete Verzeichnisse und ist kein HACS-Release-Asset. Das Feld `issue_tracker` verweist auf den Supporthinweis. Eine lokale Strukturprüfung ersetzt keinen Test in HACS. Bei der ersten Umstellung auch ein zweites Browserfenster neu laden und auf doppelte Ressourcen prüfen.
+Für 0.3.1 ist ein reguläres GitHub-Release zum neuen Tag `v0.3.1` vorgesehen. HACS bezieht den Integrationsordner aus dem Quellstand. Für diesen Weg ist kein ZIP-Anhang erforderlich. Ohne Releases kann HACS Änderungen des Standardzweigs als Updates melden. Die manuelle Installations-ZIP hat zusätzlich übergeordnete Verzeichnisse und ist kein HACS-Release-Asset. Das Feld `issue_tracker` verweist auf den Supporthinweis. Eine lokale Strukturprüfung ersetzt keinen Test in HACS. Bei der ersten Umstellung auch ein zweites Browserfenster neu laden und auf doppelte Ressourcen prüfen.
 
-ChatGPT Codex unterstützte Entwicklung und Tests. Das Review durch Google Gemini bezog sich auf 0.2.4.
+ChatGPT Codex unterstützte Entwicklung und Tests. Google Gemini prüfte 0.2.4 und den Prüfstand von 0.3.0 statisch. Die Änderungen von 0.3.1 sind davon ausgenommen.
 
 Bei einem Fork den Dokumentationslink und den Supportverweis im Manifest an das neue Repository anpassen. Die Lizenzkopie im Integrationsordner muss der Lizenz im Projektstamm entsprechen, damit sie auch bei Installation nur dieses Ordners enthalten ist. Den vollständigen Projektordner einschließlich `LICENSE` veröffentlichen. Das Installationspaket lässt sich zusätzlich mit `python tools/package.py` erzeugen.
 

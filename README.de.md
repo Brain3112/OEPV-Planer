@@ -2,15 +2,25 @@
 
 [English](README.md) · **Deutsch**
 
+## KI-Einsatz
+
+ChatGPT Codex unterstützte Entwicklung und Tests. Google Gemini prüfte den Code von 0.2.4 und den Prüfstand von 0.3.0 statisch. Die Änderungen an 0.3.1 waren nicht Teil dieser Reviews.
+
 ## Support
 
 > **Privates Projekt · Kein Support**
 >
 > Dies ist ein privates Projekt, dessen Quellcode zur Erfüllung der Veröffentlichungs- und Lizenzbedingungen öffentlich zugänglich gemacht wird. Es wird kein Support angeboten. Fehlermeldungen, Verbesserungsvorschläge und externe Beiträge werden nicht entgegengenommen.
 
+## Haftungsausschluss
+
+**Die Nutzung dieser Integration erfolgt auf eigene Gefahr.** Sie wird ohne Gewähr bereitgestellt. Fahrpläne, Verspätungen, Ausfälle und Zugpositionen können unvollständig, fehlerhaft oder veraltet sein. Prüfe wichtige Verbindungen direkt beim Verkehrsunternehmen.
+
+Für Gewährleistung und Haftung gelten die Artikel 7 und 8 der [EUPL 1.2](LICENSE). Gesetzlich zwingende Haftung bleibt unberührt.
+
 **Wann fährt der nächste Zug, und reicht die Zeit zum Umsteigen?** Der OEPV-Planer zeigt Abfahrten in zwei Richtungen, vergleicht Verbindungen und stellt die Halte vor dem Einstieg als Schema dar. Die eigene Home-Assistant-Integration fragt die Fahrplandienste ab. Das Dashboard benötigt nur ein JavaScript-Modul.
 
-**Version 0.3.0** · [Änderungen](CHANGELOG.md) · [Lizenz EUPL 1.2](LICENSE) · [Datenquellen und Datenschutz](docs/Datenquellen.md) · [Entwicklung und Tests](docs/Entwicklung.md)
+**Version 0.3.1** · [Änderungen](CHANGELOG.md) · [Lizenz EUPL 1.2](LICENSE) · [Datenquellen und Datenschutz](docs/Datenquellen.md) · [Entwicklung und Tests](docs/Entwicklung.md)
 
 ## Was zeigt das Dashboard?
 
@@ -25,8 +35,8 @@ Bei einer Neuinstallation sind der Monitor und alle vier Streckenplätze leer. U
 
 ## Vor dem ersten Aufruf
 
-- Verwaltung über die HA-Oberfläche, Zugriff auf das Verzeichnis mit `configuration.yaml` und ein Administratorkonto sind erforderlich. Die Einrichtung der Integration gibt es auf Deutsch und Englisch. Die Karten sind deutschsprachig. Zeitangaben beziehen sich auf Europe/Berlin.
-- Version 0.3.0 wurde lokal mit simulierten HA-Schnittstellen und Fahrplandaten geprüft. Der letzte Praxistest betraf 0.2.5. Eine Mindestversion für Core ist noch nicht bestimmt.
+- Für die Einrichtung ist ein HA-Administratorkonto erforderlich, für die manuelle Installation zusätzlich Zugriff auf den Konfigurationsordner. Die Dashboard-Beispiele verwenden die HA-Oberfläche. Die Integration unterstützt Deutsch und Englisch, die Karten sind deutschsprachig. Zeitzone ist `Europe/Berlin`.
+- Version 0.3.1 wurde lokal mit simulierten HA-Schnittstellen und Fahrplandaten geprüft. Der letzte Praxistest betraf 0.2.5. Eine Mindestversion für Core ist noch nicht bestimmt. Der HACS-Umstieg wurde noch nicht im Zielsystem getestet.
 - **Ein leerer Monitor ruft keine Fahrplandaten ab.** Bereits die Bahnhofssuche sendet den Suchbegriff an Transitous und erfordert aktive Live-Abrufe. Nach der Einrichtung können das Öffnen des Monitors, das Einblenden der Kompaktkarte und das Aufrufen gespeicherter Verbindungen externe Anfragen auslösen. Für einen Test ohne externe Abrufe keine Suche starten. Bei vorhandenen Einstellungen zuerst die Live-Abrufe über die Einstellungskarte pausieren.
 - Den öffentlichen Transitous-Dienst nur im Rahmen der [Nutzungsregeln](https://transitous.org/api/) verwenden. **Kommerzielle Nutzung dieses Dienstes ist untersagt.** Automatisierte Abrufe vorab mit Transitous abstimmen. Das gilt es insbesondere bei dauerhaft angezeigten Dashboards und automatischem Wiederöffnen zu klären. Hinweise zu IRIS und bahn.jetzt vor der Verwendung lesen.
 
@@ -34,13 +44,15 @@ Bei einer Neuinstallation sind der Monitor und alle vier Streckenplätze leer. U
 
 Wer den Planer bereits nutzt, findet unter [Update und Entfernung](#update-und-entfernung) die Schritte zum Erhalt der bisherigen Einstellungen.
 
-1. Erfolgreiches HA-Backup prüfen. Den vollständigen Ordner `custom_components/oepv_planer/` einschließlich seines Unterordners `www/` unter demselben Pfad ins HA-Konfigurationsverzeichnis kopieren. Gemeinsame Ordner erhalten.
+1. Sicherung prüfen. Einen der beiden Installationswege wählen.
+   - **HACS** · Unter [Benutzerdefinierte Repositories](https://www.hacs.xyz/docs/faq/custom_repositories/) `https://github.com/Brain3112/OEPV-Planer` als **Integration** hinzufügen. Anschließend den OEPV-Planer in HACS öffnen und einmal **Herunterladen** wählen. Prüfen, ob die gewünschte Version angeboten wird.
+   - **Manuell** · Den vollständigen Ordner `custom_components/oepv_planer/` einschließlich `www/` unter demselben Pfad ins HA-Konfigurationsverzeichnis kopieren. Gemeinsame Ordner erhalten.
 2. HA-Konfiguration prüfen. Bei erfolgreicher Prüfung Home Assistant Core neu starten. HA verwaltet die im Manifest genannte Bibliothek `defusedxml` selbst.
 3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → OEPV-Planer**. Eine erreichbare Kontakt-E-Mail eintragen. Sie wird bei jeder Transitous-Anfrage im HTTP-Header übermittelt. Änderungen sind über **Neu konfigurieren** möglich.
 4. Browser neu laden. Die Integration lädt die Karten automatisch. Keine zusätzliche Dashboard-Ressource eintragen.
 5. Ein leeres Dashboard mit URL-Pfad `oepv-planer` erstellen. Im Rohkonfigurationseditor des **neuen** Dashboards den Inhalt von [examples/dashboard.yaml](examples/dashboard.yaml) einfügen. Bestehende Dashboards dabei nicht überschreiben. Die erste Ansicht ist der Abfahrtsmonitor. Die Option `zentral: true` blendet doppelte Einstellungsbuttons aus.
 
-Für die reine Einstellungsansicht genügt eine manuelle Karte:
+Für einen ersten Test nur mit Einstellungen anstelle des Dashboards aus Schritt 5 diese manuelle Karte hinzufügen und **Live-Abrufe pausieren** wählen.
 
 ```yaml
 type: custom:oepv-planer-card
@@ -111,20 +123,18 @@ Beim Update den bestehenden HA-Eintrag und die Dashboards behalten. **Die Integr
 
 **Einmalig beim Wechsel von 0.2.5 oder älter**
 
-1. Sicherung prüfen und die bisherige Ressourcen-URL für den Rückweg notieren. Die alte Datei `www/oepv-planer-card.js` zunächst behalten.
-2. Den vollständigen Integrationsordner aktualisieren. Bei bereits eingerichtetem HACS das Projekt als **Integration** verwalten. Die Karte ist im selben Ordner enthalten.
-3. Unter **Einstellungen → Dashboards → Menü → Ressourcen** nur den alten Eintrag `/local/oepv-planer-card.js` einschließlich eines etwaigen Versionsparameters entfernen. Bei YAML-Verwaltung die entsprechende Zeile in der Konfiguration entfernen. Keine Karteneinträge im Dashboard löschen.
+1. Sicherung prüfen, Live-Abrufe pausieren und die bisherige Ressourcen-URL für den Rückweg notieren. Die alte Datei `www/oepv-planer-card.js` zunächst behalten.
+2. Den kompletten Integrationsordner wie in [Installation](#installation), Schritt 1, aktualisieren. Für die Übernahme in HACS ist auch bei einer vorhandenen manuellen Installation ein einmaliger Download erforderlich. Den vorhandenen HA-Eintrag behalten und die Einrichtung nicht wiederholen.
+3. Unter **Einstellungen → Dashboards → Menü → Ressourcen** nur den alten Eintrag `/local/oepv-planer-card.js` einschließlich eines etwaigen Versionsparameters entfernen. Bei YAML-Verwaltung den vollständigen Ressourceneintrag mit `url` und `type` entfernen. Keine Karteneinträge im Dashboard löschen.
 4. Konfiguration prüfen, Core neu starten, alle offenen HA-Seiten neu laden und Karten, Einstellungen und Berechtigungen prüfen. Erst danach kann die alte separate Datei entfallen.
 
 **Spätere Updates** erfolgen nach einer Sicherung über **Einstellungen → Updates** bei HACS-Verwaltung oder durch Austausch des Integrationsordners. Konfiguration prüfen, Core neu starten und Browser neu laden. Die Karten-URL folgt der Version automatisch.
 
+**Versionsauswahl in HACS** · Bei GitHub-Releases die gewünschte Release-Version auswählen. Ohne Releases kann HACS dem Standardzweig folgen. Dann können auch reine Dokumentationsänderungen als Update erscheinen. Ein Git-Tag allein erzeugt kein GitHub-Release. Bei einer Warnung über mehrfach geladene Karten die alten Ressourcen prüfen und alle Browser-Tabs neu laden.
+
 **Rückweg** Bei Bedarf den vorherigen Integrationsordner und bei Versionen bis 0.2.5 auch die separate Kartendatei samt notierter Ressource wiederherstellen. Core neu starten und Browser neu laden. Bei inkompatiblen Daten die passende Sicherung verwenden.
 
 Für den Rückbau zuerst die Karten entfernen. Die Integration über HA entfernen, solange ihr Python-Code noch vorhanden ist. **Dabei werden Einstellungen, Statistik und Diagnose gelöscht.** Danach nur die zugehörigen Dateien entfernen und Core neu starten. Keine direkten Änderungen in `.storage` vornehmen.
-
-## KI-Einsatz
-
-ChatGPT Codex unterstützte die Entwicklung und die Tests. Google Gemini wurde für ein Code-Review von Version 0.2.4 eingesetzt. Dieses Review deckt spätere Änderungen nicht ab.
 
 ## Lizenz
 

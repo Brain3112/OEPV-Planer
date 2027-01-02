@@ -557,6 +557,99 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         )
         await svc.close()
 
+    async def test_bad_reply_does_not_poison_cache(self):
+        from bench import Mock
+
+        api = Mock(1)
+        svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+        for path, kind, bad, good in [
+            ("station/Test", "xml", b"<html/>", b"<stations/>"),
+            ("plan/1", "xml", b"<broken", b"<timetable/>"),
+            ("fchg/1", "xml", b"<stations/>", b"<timetable/>"),
+            ("v6/trip", "trip", b'{"legs":[]}', b'{"legs":[{"tripId":"A"}]}'),
+            ("v1/geocode", "geo", b"[", b"[]"),
+            ("v6/stoptimes", "departures", b"{}", b'{"stopTimes":[]}'),
+        ]:
+            with self.subTest(path=path):
+                before = api.calls
+                api.body = bad
+                with self.assertRaises(s.InvalidReply) as error:
+                    await svc.fetch(path, {}, kind, ttl=86400)
+                self.assertEqual(error.exception.status, 200)
+                api.body = good
+                await svc.fetch(path, {}, kind, ttl=86400)
+                await svc.fetch(path, {}, kind, ttl=86400)
+                self.assertEqual(api.calls, before + 2)
+        await svc.close()
+
+    async def test_late_parser_keeps_newer_reply(self):
+        from bench import Mock
+
+        api = Mock(1)
+        svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+        parse = svc.parse
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def delayed(kind, raw):
+            if raw == b"bad":
+                started.set()
+                await resume.wait()
+            return await parse(kind, raw)
+
+        svc.parse = delayed
+        api.body = b"bad"
+        first = asyncio.create_task(svc.fetch("x", {}, "geo"))
+        await asyncio.wait_for(started.wait(), 2)
+        api.body = b"[]"
+        await svc.fetch("x", {}, "geo", force=True)
+        resume.set()
+        with self.assertRaises(s.InvalidReply):
+            await first
+        self.assertEqual(await svc.fetch("x", {}, "geo"), [])
+        self.assertEqual(api.calls, 2)
+        await svc.close()
+
+    async def test_retry_after_cap_and_diagnosis(self):
+        from bench import Mock
+
+        for status, delay in [
+            (429, "99999999"),
+            (503, "Sun, 01 Jan 2090 00:00:00 GMT"),
+        ]:
+            api = Mock(1)
+            api.status = status
+            api.headers = {"Retry-After": delay}
+            svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+            with self.assertRaises(s.Throttled):
+                await svc.search("Test")
+            self.assertAlmostEqual(
+                svc.backoff[s.TRANSIT] - s.time.monotonic(), 86400, delta=2
+            )
+            with self.assertRaises(s.Busy):
+                await svc.search("Test")
+            self.assertEqual(api.calls, 1)
+            self.assertIn("24 Stunden", svc.log.rows[-1]["error"])
+            self.assertEqual(svc.log.rows[-1]["httpStatus"], status)
+            await svc.close()
+
+    async def test_board_clock_keeps_cached_stamp(self):
+        from unittest.mock import patch
+
+        from bench import Mock
+
+        api = Mock(1)
+        api.body = b'{"stopTimes":[]}'
+        svc = s.Service(api, "demo@example.org", s.Log([], lambda: None))
+        stations = [dict(label=x, ref=x) for x in "ABC"]
+        with patch.object(s.time, "time", return_value=1000):
+            first = await svc.departures(stations)
+        with patch.object(s.time, "time", return_value=1015):
+            second = await svc.departures(stations)
+        self.assertEqual(first["stamp"], second["stamp"])
+        self.assertEqual(second["serverTime"], 1015)
+        self.assertEqual(api.calls, 1)
+        await svc.close()
+
     async def test_http_limits(self):
         from bench import Mock
 

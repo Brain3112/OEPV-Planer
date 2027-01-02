@@ -14,7 +14,8 @@ from defusedxml.ElementTree import fromstring
 
 from . import model as m
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
+MAX_RETRY_SECONDS = 24 * 60 * 60
 CLIENT = f"OEPV-Planer/{VERSION}"
 TRANSIT = "https://api.transitous.org/api/"
 IRIS = "https://iris.noncd.db.de/iris-tts/timetable/"
@@ -194,7 +195,18 @@ def unpack(kind, data):
     if kind == "xml":
         return fromstring(data, forbid_dtd=True)
     obj = json.loads(data)
-    if kind == "positions" and not isinstance(obj, list):
+    if kind in ("board", "departures") and (
+        not isinstance(obj, dict) or not isinstance(obj.get("stopTimes"), list)
+    ):
+        raise ValueError
+    if kind == "trip" and (
+        not isinstance(obj, dict)
+        or not isinstance(obj.get("legs"), list)
+        or not obj["legs"]
+        or not isinstance(obj["legs"][0], dict)
+    ):
+        raise ValueError
+    if kind in ("positions", "geo") and not isinstance(obj, list):
         raise ValueError
     if kind == "plan":
         return [
@@ -322,6 +334,7 @@ class Service:
                 # Exclude queueing, cache hits and parsing from network time.
                 started = time.perf_counter()
                 resp = None
+                label = "Wartefrist"
                 try:
                     async with asyncio.timeout(4 if root == BAHN else 12):
                         # Count once per actual attempt, including failed HTTP responses.
@@ -348,8 +361,17 @@ class Service:
                                     )
                                 except (ValueError, TypeError, OverflowError):
                                     duration = 60
-                                self.backoff[root] = time.monotonic() + max(5, duration)
-                                raise Busy
+                                # Parallel failures must never shorten an existing delay.
+                                wait = min(MAX_RETRY_SECONDS, max(5, duration))
+                                self.backoff[root] = max(
+                                    self.backoff.get(root, 0), time.monotonic() + wait
+                                )
+                                label = (
+                                    "Wartefrist auf 24 Stunden begrenzt"
+                                    if duration > MAX_RETRY_SECONDS
+                                    else "Wartefrist"
+                                )
+                                raise Busy(label)
                             if resp.status != 200:
                                 raise OSError
                             buf = bytearray()
@@ -362,7 +384,7 @@ class Service:
                     elapsed = round((time.perf_counter() - started) * 1000)
                     status = resp.status if resp is not None else None
                     if isinstance(exc, Busy):
-                        raise Throttled("Wartefrist", status, elapsed) from exc
+                        raise Throttled(label, status, elapsed) from exc
                     if isinstance(exc, ValueError):
                         raise InvalidReply(
                             "Ungültige Antwort", status, elapsed
@@ -376,13 +398,20 @@ class Service:
                 reply.elapsed_ms = round((time.perf_counter() - started) * 1000)
                 return reply
 
-        raw = await self.cache.get(
-            (root, path, tuple(sorted(params.items()))), load, ttl, force
-        )
+        key = (root, path, tuple(sorted(params.items())))
+        raw = await self.cache.get(key, load, ttl, force)
         try:
             parsed = await self.parse(kind, raw)
+            if kind == "xml":
+                expected = "stations" if api == "station" else "timetable"
+                if parsed.tag != expected:
+                    self.recent_xml.pop(raw, None)
+                    raise ValueError
         except Exception as exc:
-            # A syntactically invalid body can still have HTTP status 200.
+            # A late parser must not evict a newer response to a forced refresh.
+            cached = self.cache.items.get(key)
+            if cached is not None and cached[1] is raw:
+                del self.cache.items[key]
             raise InvalidReply("Ungültige Antwort", 200, raw.elapsed_ms) from exc
         stamp = raw.received
         stamps = _stamps.get()
@@ -421,6 +450,8 @@ class Service:
             self.log.failure("Monitor", "Transitous", "Abfahrten", exc)
             raise
         self.log.record("Monitor", "Transitous", "Abfahrten")
+        # Always send the current clock separately from the cached receipt time.
+        result["serverTime"] = time.time()
         return result
 
     async def resolve(self, stop):

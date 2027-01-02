@@ -13,7 +13,14 @@ const esc = (v) =>
         c
       ],
   );
-const now = () => Math.floor(Date.now() / 1000),
+// All cards on the page use the same HA clock. Recalculate from the raw
+// browser clock on each accepted reply, never from an already corrected time.
+let clockOffset = 0;
+function syncClock(reply) {
+  if (Number.isFinite(reply?.serverTime))
+    clockOffset = reply.serverTime - Date.now() / 1000;
+}
+const now = () => Math.floor(Date.now() / 1000 + clockOffset),
   clockFormat = new Intl.DateTimeFormat("de-DE", {
     hour: "2-digit",
     minute: "2-digit",
@@ -109,7 +116,7 @@ function copySettings(cfg) {
 function approach(j, stale) {
   let l = j?.legs.find((x) => x.before?.length),
     p = l?.before || [],
-    at = now() + (l?.position?.offset ?? 0);
+    at = now();
   if (!p.length) return "<small>Keine bestätigte Position</small>";
   let i = p.length - 1;
   for (; i >= 0; i--) {
@@ -578,7 +585,7 @@ class OepvPlaner extends HTMLElement {
             this.msg ? '[data-act="dismiss"]' : '[data-act="close"]',
           )
           ?.click();
-      } else if (e.key === "Enter" && e.target.id === "query") {
+      } else if (e.key === "Enter" && ["query", "term"].includes(e.target.id)) {
         e.preventDefault();
         sheet.querySelector('[data-act="find"]')?.click();
       } else if (e.key === "Tab") {
@@ -706,10 +713,7 @@ class OepvPlaner extends HTMLElement {
         arrive: !!s.arrive,
       });
       if (s.token === token) {
-        if (Number.isFinite(result?.serverTime))
-          for (const option of result.options || [])
-            for (const leg of option.legs || [])
-              if (leg.position) leg.position.offset = result.serverTime - now();
+        syncClock(result);
         s.data = result;
       }
     } catch (e) {
@@ -1177,7 +1181,9 @@ class OepvPlaner extends HTMLElement {
         : btn("reload", "OEPV-Planer laden")) +
       '<footer><a href="https://transitous.org/sources/" target="_blank" rel="noopener">Fahrplandaten · Transitous</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap-Mitwirkende</a>' +
       (this.cfg?.iris ? " · DB IRIS" : "") +
-      ' · <a href="https://bahn.jetzt/" target="_blank" rel="noopener noreferrer">Zugpositionen · bahn.jetzt</a>' +
+      (this.cfg?.positions
+        ? ' · <a href="https://bahn.jetzt/" target="_blank" rel="noopener noreferrer">Zugpositionen · bahn.jetzt</a>'
+        : "") +
       "</footer></main>" +
       (this.dialog
         ? '<div class="shade"><div class="sheet" role="dialog" aria-modal="true">' +
@@ -1296,18 +1302,12 @@ class OepvPlaner extends HTMLElement {
       this.dialog = { kind: "monitor", cfg: copySettings(this.cfg) };
     else if (p?.kind === "monitor") {
       if (a === "edit") {
+        p.searchToken = null;
         p.edit = Number(k);
         p.term = "";
         p.options = null;
       }
-      if (a === "find") {
-        const term = q("term").value.trim();
-        if (term.length < 2) return;
-        p.term = term;
-        p.options = (await this.call("search", { text: term })).filter(
-          (x) => x.tag === "Haltestelle",
-        );
-      }
+      if (a === "find" && !(await findStation(this, p))) return;
       if (a === "pick") {
         const { label, ref } = p.options[k];
         p.cfg.monitor[p.edit] = { label, ref };
@@ -1482,6 +1482,7 @@ class OepvPlaner extends HTMLElement {
         };
       }
       if (this.states[id] !== s || s.altToken !== token) return;
+      syncClock(res);
       s.alt = res;
       if (this.dialog) return;
     } else {
@@ -1537,8 +1538,11 @@ iframe{width:100%;height:280px;border:0}summary{cursor:pointer;padding:4px 0}foo
 @container(max-width:780px){article,.grid,.compare{display:block}.side{padding:0;border:0}article{margin-bottom:9px}.time{font-size:19px}.rail{margin-top:14px}}
 @container(min-width:781px) and (max-width:1100px){article{padding:8px;gap:9px;grid-template-columns:24% minmax(0,1fr) 25%}button{padding:4px 7px}h2{font-size:16px}.time{font-size:18px}.tag,small{font-size:12px}.side{padding-left:7px}}
 `;
-if (!customElements.get("oepv-planer-card"))
-  customElements.define("oepv-planer-card", OepvPlaner);
+if (customElements.get("oepv-planer-card"))
+  console.warn(
+    "OEPV-Planer wurde mehrfach geladen. Alte Dashboard-Ressource /local/oepv-planer-card.js prüfen.",
+  );
+else customElements.define("oepv-planer-card", OepvPlaner);
 function pauseButton(cfg) {
   return btn(
     "pause",
@@ -1548,7 +1552,7 @@ function pauseButton(cfg) {
 }
 function usagePanel(data, period) {
   const p = data.periods[period],
-    local = (s) => s.split("-").reverse().join(".");
+    local = (s) => esc(s.split("-").reverse().join("."));
   return (
     "<h2>Abrufstatistik</h2><p>Seit " +
     local(data.since) +
@@ -1682,6 +1686,31 @@ function compactTarget(href) {
   return href;
 }
 // An empty saved board has no station IDs. A draft can be filled in any order.
+// Shared by the settings card and the standalone board. Only the newest
+// search in the same dialog, station slot and input may update the choices.
+async function findStation(card, panel) {
+  const field = card.root.querySelector("#term");
+  const term = field.value.trim();
+  const slot = panel.edit;
+  const token = (panel.searchToken = Symbol());
+  const current = () =>
+    (card.dialog === panel || card.panel === panel) &&
+    panel.edit === slot &&
+    panel.searchToken === token &&
+    card.root.querySelector("#term")?.value.trim() === term;
+  if (term.length < 2) return false;
+  panel.term = term;
+  try {
+    const results = await card.call("search", { text: term });
+    if (!current()) return false;
+    panel.options = results.filter((x) => x.tag === "Haltestelle");
+    return true;
+  } catch (error) {
+    if (current()) throw error;
+    return false;
+  }
+}
+
 function completeMonitor(stations) {
   return (
     new Set(Array.from(stations, (s) => s?.ref).filter(Boolean)).size === 3
@@ -1713,17 +1742,6 @@ class OepvBoard extends HTMLElement {
             "Aktion fehlgeschlagen. Einstellungen neu laden und erneut versuchen.";
           this.draw();
         });
-    });
-    this.root.addEventListener("change", (e) => {
-      const field = e.target.dataset.logFilter;
-      if (this.dialog?.kind !== "log" || !["source", "status"].includes(field))
-        return;
-      this.dialog[field] = e.target.value;
-      this.dialog.page = 0;
-      this.draw();
-      this.root
-        .querySelector('[data-log-filter="' + field + '"]')
-        .focus({ preventScroll: true });
     });
     this.root.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.id === "term") {
@@ -1782,7 +1800,10 @@ class OepvBoard extends HTMLElement {
     this.draw();
     try {
       const data = await this.call("departures");
-      if (id === this.seq) this.data = data;
+      if (id === this.seq) {
+        syncClock(data);
+        this.data = data;
+      }
     } catch {
       if (id === this.seq) this.error = "Abfahrten nicht verfügbar.";
     } finally {
@@ -1815,19 +1836,12 @@ class OepvBoard extends HTMLElement {
       this.panel = { kind: "usage", period: 0, data: await this.call("usage") };
     if (a === "period") this.panel.period = Number(k);
     if (a === "edit") {
+      this.panel.searchToken = null;
       this.panel.edit = Number(k);
       this.panel.options = null;
       this.panel.term = "";
     }
-    if (a === "find") {
-      const p = this.panel,
-        term = this.root.querySelector("#term").value.trim();
-      if (term.length < 2) return;
-      p.term = term;
-      p.options = (await this.call("search", { text: term })).filter(
-        (x) => x.tag === "Haltestelle",
-      );
-    }
+    if (a === "find" && !(await findStation(this, this.panel))) return;
     if (a === "pick") {
       const p = this.panel,
         { label, ref } = p.options[k];
@@ -1852,7 +1866,7 @@ class OepvBoard extends HTMLElement {
     const p = this.panel;
     if (p.kind === "usage") return usagePanel(p.data, p.period);
     return (
-      "<h2>Bahnhöfe</h2><p>Beide Karten verwenden diese Auswahl. Die Richtung richtet sich nach den Folgehalten.</p>" +
+      "<h2>Bahnhöfe</h2><p>Der Monitor zeigt nur Schienenverkehr (S-Bahn, Regional- und Fernverkehr). Beide Karten verwenden diese Auswahl. Die Richtung richtet sich nach den Folgehalten.</p>" +
       (p.cfg.paused
         ? "<p>Die Bahnhofssuche ist pausiert. Zuerst die Live-Abrufe fortsetzen.</p>"
         : "") +

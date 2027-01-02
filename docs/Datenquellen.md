@@ -19,6 +19,12 @@ Die Karten verwenden die angemeldete Home-Assistant-Verbindung. Der HA-Server se
 
 Diese Zeiten sind Fristen für die Wiederverwendung bereits geladener Antworten. Es gibt keinen periodischen Abruf nach Ablauf der Frist. Manuelles Aktualisieren kann einzelne Fristen umgehen. Gleichzeitige identische Abfragen teilen sich einen laufenden Download. Ein Neustart leert den Arbeitsspeicher.
 
+### Fehler und Zeitangaben
+
+Unlesbare Antworten und unerwartete IRIS-Wurzelelemente werden beim Auswerten aus dem Antwortcache entfernt. Erst ein neuer Aufruf fordert die Daten erneut an. Nach HTTP 429 oder 503 berücksichtigt der Planer `Retry-After` pro Anbieter für mindestens fünf Sekunden und höchstens 24 Stunden. Ohne auswertbaren Wert gelten 60 Sekunden. Eine Kürzung auf 24 Stunden erscheint in der Diagnose. Bei einer längeren Vorgabe die Live-Abrufe bis zur Klärung pausieren. Die Frist liegt im Arbeitsspeicher. Ihr Ablauf startet keinen Abruf.
+
+Die Karten gleichen die Browseruhr beim Empfang von Verbindungen und Abfahrten mit der HA-Serverzeit ab. Der Empfangszeitpunkt der ursprünglichen Fahrplandaten bleibt bei Cache-Treffern erhalten. Die Anzeige hängt damit von der Serveruhr und der Übertragungsdauer ab.
+
 ### Transitous
 
 Basisadresse `https://api.transitous.org/api/`. Der Planer braucht dafür keinen API-Schlüssel. Der User-Agent enthält Programmname, Version und eine erreichbare E-Mail-Adresse. Eine Funktionsadresse vermeidet die Übermittlung einer persönlichen Adresse.

@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.3.1
+
+- Fehlerhafte Antworten blockieren neue Abrufe nach einem Parserfehler oder falschem IRIS-Wurzelelement nicht mehr. Die Diagnose weist auf Wartefristen hin, die auf 24 Stunden begrenzt wurden.
+- Die Bahnhofssuche unterstützt die Eingabetaste in beiden Ansichten und verwirft überholte Ergebnisse. Der Monitor weist auf den Schienenverkehrsfilter hin.
+- Abfahrtsmonitor, Kompaktkarte und Verbindungsansicht berücksichtigen bei der Anzeige von Alter und Restzeit den Zeitversatz zum HA-Server.
+- Die Browserkonsole warnt beim mehrfachen Laden der Karte. Der Link zu bahn.jetzt folgt der Einstellung. Die Statistik gibt Datumsangaben als Text aus.
+- Beide READMEs enthalten die aktualisierten KI-Hinweise, den Haftungshinweis und die Schritte zur einmaligen HACS-Übernahme.
+- Beim Wechsel von 0.2.5 [die Umstiegsanleitung beachten](README.de.md#update-und-entfernung). Der bestehende HA-Eintrag bleibt erhalten. Ab 0.3.0 ist kein manueller Wechsel der Kartenressource mehr nötig.
+
 ## 0.3.0
 
 - Integration und Karten werden gemeinsam unter `custom_components/oepv_planer/` ausgeliefert. Die Integration registriert das JavaScript-Modul mit Versionsparameter beim Laden.

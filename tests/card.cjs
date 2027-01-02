@@ -23,12 +23,28 @@ w.structuredClone = structuredClone;
 const baseline = !!process.argv[2];
 w.eval(
   fs.readFileSync(
-    process.argv[2] || path.join(__dirname, "../custom_components/oepv_planer/www/oepv-planer-card.js"),
+    process.argv[2] ||
+      path.join(
+        __dirname,
+        "../custom_components/oepv_planer/www/oepv-planer-card.js",
+      ),
     "utf8",
-  ) + (baseline ? "" : "\nwindow.checkUI={departureRow,mapView,approach};"),
+  ) +
+    (baseline
+      ? ""
+      : "\nwindow.checkUI={departureRow,mapView,approach,usagePanel};"),
 );
 if (!baseline) {
-  const { departureRow, mapView, approach } = w.checkUI;
+  const { departureRow, mapView, approach, usagePanel } = w.checkUI;
+  const usage = usagePanel(
+    {
+      since: "<svg>",
+      periods: [{ label: "Heute", start: "2026-01-01", end: "2026-01-01" }],
+    },
+    0,
+  );
+  assert.match(usage, /&lt;svg&gt;/);
+  assert.doesNotMatch(usage, /<svg>/);
   const x = {
     planned: t + 600,
     actual: t + 600,
@@ -64,7 +80,7 @@ if (!baseline) {
     a: { name: "B" },
     before: [{ name: "A" }],
     start: t + 100,
-    position: { index: 0, fraction: 0, received: t + 3, offset: 3 },
+    position: { index: 0, fraction: 0, received: t },
   };
   assert.match(approach({ legs: [leg] }, false), /Messzeit unbekannt/);
   leg.position.received -= 90;
@@ -142,7 +158,7 @@ el.hass = {
       return new Promise((ok, fail) => pending.push({ ok, fail }));
     if (msg.op === "search") return [point];
     if (msg.op === "log") return [];
-    return structuredClone(d);
+    return { ...structuredClone(d), serverTime: t };
   },
 };
 const step = () => new Promise((r) => setImmediate(r));
@@ -157,6 +173,8 @@ const key = async (n, k) => {
   await step();
 };
 (async () => {
+  // A fast tablet must not turn a fresh journey into stale data.
+  w.Date.now = () => (t + 360) * 1000;
   w.document.body.append(el);
   await step();
   assert.equal(calls.length, 5);
@@ -177,6 +195,8 @@ const key = async (n, k) => {
   );
   if (baseline) return;
   assert.equal(row, root.querySelector("article"));
+  assert.match(root.querySelector(".countdown").textContent, /8 min/);
+  assert.doesNotMatch(root.textContent, /Stand veraltet/);
   assert.match(row.textContent, /5.s Puffer/);
   assert(!root.querySelector("svg"));
   assert(!root.querySelector("iframe"));
@@ -362,6 +382,7 @@ const key = async (n, k) => {
       actual: t + 600 + i * 60,
       dest: "<svg>",
     }));
+    w.Date.now = () => (t + (tag === "oepv-kompakt" ? -180 : 180)) * 1000;
     board.hass = {
       user: { is_admin: true },
       callWS: async ({ op }) => {
@@ -373,6 +394,7 @@ const key = async (n, k) => {
             }),
           ),
           stamp: t,
+          serverTime: t,
           groups: [group, group],
         };
       },
@@ -380,6 +402,12 @@ const key = async (n, k) => {
     w.document.body.append(board);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(ops, ["departures"]);
+    assert.doesNotMatch(board.shadowRoot.textContent, /veraltet/);
+    t += 121;
+    board.draw();
+    assert.match(board.shadowRoot.textContent, /veraltet/);
+    t -= 121;
+    board.draw();
     assert.equal(board.shadowRoot.querySelectorAll(".row").length, 10);
     assert(!board.shadowRoot.querySelector("svg"));
     for (const source of [
@@ -431,6 +459,20 @@ const key = async (n, k) => {
       await board.action("save");
       assert.equal(saves, 0);
       assert.match(board.shadowRoot.textContent, /drei verschiedene/);
+      await board.action("edit:0");
+      const term = board.shadowRoot.querySelector("#term");
+      let finish;
+      board.h.callWS = () =>
+        new Promise((ok) => {
+          finish = ok;
+        });
+      term.value = "Test";
+      await key(term, "Enter");
+      assert.equal(typeof finish, "function");
+      await board.action("edit:1");
+      finish([{ tag: "Haltestelle", label: "Alt" }]);
+      await step();
+      assert.equal(board.panel.options, null);
       await board.action("close");
     }
     board.remove();
@@ -536,8 +578,14 @@ const key = async (n, k) => {
   assert.deepEqual(events, ["load", "save", "save", "load"]);
   await trigger("positions");
   assert(state.positions);
+  assert(
+    settings.shadowRoot.querySelector('footer a[href="https://bahn.jetzt/"]'),
+  );
   await trigger("positions");
   assert(!state.positions);
+  assert(
+    !settings.shadowRoot.querySelector('footer a[href="https://bahn.jetzt/"]'),
+  );
   await trigger("stations");
   await trigger("savestations");
   assert.equal(settings.dialog, null);
@@ -611,6 +659,32 @@ const key = async (n, k) => {
     settings.shadowRoot.querySelectorAll('[data-act^="edit:"]').length,
     3,
   );
+  assert.match(settings.shadowRoot.textContent, /nur Schienenverkehr/);
+  await trigger("edit:0");
+  const field = settings.shadowRoot.querySelector("#term");
+  field.value = "Start";
+  await key(field, "Enter");
+  assert.equal(settings.dialog.options[0].ref, "Start");
+  const normalCall = settings.h.callWS;
+  const searches = [];
+  settings.h.callWS = () => new Promise((resolve) => searches.push(resolve));
+  const runSearch = (term) => {
+    settings.shadowRoot.querySelector("#term").value = term;
+    return trigger("find");
+  };
+  const old = runSearch("Alt");
+  await trigger("edit:1");
+  searches.shift()([{ tag: "Haltestelle", label: "Alt" }]);
+  await old;
+  assert.equal(settings.dialog.options, null);
+  const a = runSearch("Alt"),
+    b = runSearch("Neu");
+  searches.pop()([{ tag: "Haltestelle", label: "Neu" }]);
+  await b;
+  searches.pop()([{ tag: "Haltestelle", label: "Alt" }]);
+  await a;
+  assert.equal(settings.dialog.options[0].label, "Neu");
+  settings.h.callWS = normalCall;
   const pick = async (index, name) => {
     await trigger("edit:" + index);
     settings.shadowRoot.querySelector("#term").value = name;
@@ -665,6 +739,26 @@ const key = async (n, k) => {
   assert(!settings.shadowRoot.querySelector('[data-act="edit"]'));
   settings.remove();
   console.log("Zentrale Einstellungen und Pause OK");
+  const warnings = [];
+  const original = w.customElements.get("oepv-planer-card");
+  w.console.warn = (message) => warnings.push(message);
+  w.eval(
+    fs.readFileSync(
+      path.join(
+        __dirname,
+        "../custom_components/oepv_planer/www/oepv-planer-card.js",
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /mehrfach geladen/);
+  assert.equal(w.customElements.get("oepv-planer-card"), original);
+  assert.equal(
+    w.customCards.filter((x) => x.type === "oepv-kompakt").length,
+    1,
+  );
+  console.log("Doppelte Kartenressource OK");
 })()
   .catch((e) => {
     console.error(e);

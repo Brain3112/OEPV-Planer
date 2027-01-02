@@ -2,15 +2,25 @@
 
 **English** · [Deutsch](README.de.md)
 
+## AI assistance
+
+ChatGPT Codex assisted with development and testing. Google Gemini performed static reviews of 0.2.4 and the 0.3.0 review snapshot. Those reviews did not cover the changes in 0.3.1.
+
 ## Support
 
 > **Personal project · No support**
 >
 > This is a personal project published for source code transparency and licensing compliance. No support is provided. Bug reports, feature requests and external contributions are not accepted.
 
+## Disclaimer
+
+**Use this integration at your own risk.** It is provided “as is” without warranty. Timetables, delays, cancellations and train positions may be incomplete, inaccurate or out of date. Check important journeys directly with the transport operator.
+
+Warranty and liability are governed by Articles 7 and 8 of the [EUPL 1.2](LICENSE). Any liability that cannot be excluded by law remains unaffected.
+
 **When does the next train leave, and will I make my connection?** OEPV-Planer is a public transport dashboard for Home Assistant. Check departures in two directions, compare journeys and see which stops a train passes before it reaches your station. A custom integration handles timetable requests. A single JavaScript module provides all dashboard cards.
 
-**Version 0.3.0** · [Changes (German)](CHANGELOG.md) · [EUPL 1.2](LICENSE) · [Data sources and privacy (German)](docs/Datenquellen.md) · [Development and testing (German)](docs/Entwicklung.md)
+**Version 0.3.1** · [Changes (German)](CHANGELOG.md) · [EUPL 1.2](LICENSE) · [Data sources and privacy (German)](docs/Datenquellen.md) · [Development and testing (German)](docs/Entwicklung.md)
 
 > The integration setup is available in English and German. The dashboard cards currently use German labels. This guide includes the labels you’ll see on screen.
 
@@ -27,8 +37,8 @@ New installations start with an empty departure board and four empty route slots
 
 ## Before you start
 
-- You need a Home Assistant administrator account, dashboards managed through the UI and access to the directory containing `configuration.yaml`. The planner uses the `Europe/Berlin` time zone.
-- Version 0.3.0 was tested locally with simulated Home Assistant interfaces and transport data. The last live test covered 0.2.5. No minimum Core version has been established.
+- You need a Home Assistant administrator account. Manual installation also requires access to the configuration directory. The dashboard examples use the Home Assistant UI. The planner uses the `Europe/Berlin` time zone.
+- Version 0.3.1 was tested locally with simulated Home Assistant interfaces and transport data. The last live test covered 0.2.5. No minimum Core version has been established. Migration to HACS has not yet been tested on the target system.
 - **An empty board makes no timetable requests.** Station searches send your search terms to Transitous and require live requests to be enabled. Once configured, opening the board, bringing the compact card into view or opening saved routes can trigger external requests. To test offline, avoid searching. If settings already exist, use the settings-only card to pause live requests first.
 - Follow the [Transitous API policy](https://transitous.org/api/). **Commercial use of the public Transitous service is prohibited.** Coordinate automated requests with Transitous in advance, particularly if your dashboard stays open or reopens automatically. Review the notes on IRIS and bahn.jetzt below before using live data.
 
@@ -36,7 +46,9 @@ New installations start with an empty departure board and four empty route slots
 
 Already using the planner? Follow [Updates and removal](#updates-and-removal) to keep your existing settings.
 
-1. Verify a recent Home Assistant backup. Copy the complete `custom_components/oepv_planer/` directory, including its `www/` subdirectory, to the same path under your Home Assistant configuration directory. Preserve shared directories.
+1. Verify your backup and choose one installation method.
+   - **HACS** · Add `https://github.com/Brain3112/OEPV-Planer` as an **Integration** under [Custom repositories](https://www.hacs.xyz/docs/faq/custom_repositories/). Open OEPV-Planer in HACS, select **Download** once and check that the desired version is available.
+   - **Manual** · Copy the entire `custom_components/oepv_planer/` directory, including `www/`, to the same path under your Home Assistant configuration directory. Preserve shared directories.
 2. Check your Home Assistant configuration. If the check passes, restart Home Assistant Core. Home Assistant manages the `defusedxml` dependency declared in the manifest.
 3. Go to **Settings → Devices & services → Add integration → OEPV-Planer**. Enter a working contact email address. Every request to Transitous includes it in the HTTP User-Agent header. Use **Reconfigure** to change it later.
 4. Reload your browser. The integration registers the cards automatically. Do not add a separate dashboard resource.
@@ -113,20 +125,18 @@ Keep the existing Home Assistant entry and dashboards. **Do not remove the integ
 
 **One-time migration from 0.2.5 or earlier**
 
-1. Verify your backup and record the existing resource URL for rollback. Keep the old `www/oepv-planer-card.js` file for now.
-2. Update the entire integration directory. If using HACS, manage the project as an **Integration**. The card is included in that directory.
-3. Under **Settings → Dashboards → Menu → Resources**, remove only the old `/local/oepv-planer-card.js` entry including any version parameter. For YAML resources, remove the corresponding configuration entry. Keep the dashboard cards.
+1. Verify your backup, pause live requests and record the existing resource URL for rollback. Keep the old `www/oepv-planer-card.js` file for now.
+2. Update the complete integration folder as described in [Installation](#installation), step 1. To migrate a manual installation to HACS, download the integration once in HACS. Keep the existing HA entry and skip initial setup.
+3. Under **Settings → Dashboards → Menu → Resources**, remove only the old `/local/oepv-planer-card.js` entry including any version parameter. For YAML resources, remove the entire resource entry including `url` and `type`. Keep the dashboard cards.
 4. Check the configuration, restart Core and reload all open HA pages. Verify the cards, settings and permissions before deleting the old standalone file.
 
 **Subsequent updates** After verifying a backup, use **Settings → Updates** for HACS-managed installations or replace the integration directory manually. Check the configuration, restart Core and reload your browser. The card URL follows the version automatically.
 
+**HACS version selection** · Select the desired GitHub release when available. Without releases HACS can track the default branch, so documentation-only changes may also appear as updates. A Git tag alone does not create a GitHub release. If a duplicate card warning appears in the browser console, check for old resources and reload all tabs.
+
 **Rollback** Restore the previous integration directory. For versions through 0.2.5, restore the separate card file and recorded resource as well. Restart Core and reload your browser. Restore the matching backup if stored data is incompatible.
 
 To uninstall, remove the cards first. Remove the integration through Home Assistant while its Python files are still in place. **This deletes planner settings, usage statistics and diagnostics.** Then remove only the planner files and restart Core. Avoid editing `.storage` directly.
-
-## AI assistance
-
-ChatGPT Codex assisted with development and testing. Google Gemini reviewed code from version 0.2.4. That review does not cover subsequent changes.
 
 ## Licence
 
